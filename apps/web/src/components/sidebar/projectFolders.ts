@@ -37,10 +37,13 @@ export function buildProjectFolders(
   roots: readonly string[],
   otherLabel: string,
   openPins?: ReadonlySet<string> | null,
+  names?: ReadonlyMap<string, string>,
 ) {
+  const label = (path: string) =>
+    names?.get(normalizeProjectPathForComparison(path)) ?? (fileDisplayName(path) || path);
   const workspaces = roots.map((path) => {
-    const name = fileDisplayName(path) || path;
-    const duplicate = roots.some((other) => other !== path && fileDisplayName(other) === name);
+    const name = label(path);
+    const duplicate = roots.some((other) => other !== path && label(other) === name);
     return folder(path, duplicate ? path : name, 0);
   });
   const bySpecificity = workspaces.toSorted((a, b) => b.path.length - a.path.length);

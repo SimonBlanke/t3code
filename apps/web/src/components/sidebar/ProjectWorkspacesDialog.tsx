@@ -5,7 +5,7 @@ import {
 } from "@t3tools/shared/path";
 import { T, useGT } from "gt-react";
 import { FolderOpenIcon, XIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { Button } from "../ui/button";
 import {
@@ -20,10 +20,14 @@ import {
 import { Input } from "../ui/input";
 
 export function ProjectWorkspacesDialog({
+  children,
+  busy,
   roots,
   onChange,
   onClose,
 }: {
+  readonly children: ReactNode;
+  readonly busy: boolean;
   readonly roots: readonly string[];
   readonly onChange: (roots: readonly string[]) => void;
   readonly onClose: () => void;
@@ -68,7 +72,7 @@ export function ProjectWorkspacesDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !busy) onClose();
       }}
     >
       <DialogPopup initialFocus={inputRef}>
@@ -79,65 +83,68 @@ export function ProjectWorkspacesDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <form
-            className="flex items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              add();
-            }}
-          >
-            <Input
-              ref={inputRef}
-              font="mono"
-              aria-label={gt`Workspace path`}
-              placeholder={gt`Workspace path`}
-              spellCheck={false}
-              value={path}
-              onChange={(event) => {
-                setPath(event.currentTarget.value);
-                setError(null);
+          <fieldset disabled={busy}>
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                add();
               }}
-            />
-            {pickFolder && (
-              <Button
-                type="button"
-                variant="outline"
-                aria-label={gt`Browse a folder on disk`}
-                onClick={browse}
-                size="icon"
-              >
-                <FolderOpenIcon />
-              </Button>
+            >
+              <Input
+                ref={inputRef}
+                font="mono"
+                aria-label={gt`Workspace path`}
+                placeholder={gt`Workspace path`}
+                spellCheck={false}
+                value={path}
+                onChange={(event) => {
+                  setPath(event.currentTarget.value);
+                  setError(null);
+                }}
+              />
+              {pickFolder && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  aria-label={gt`Browse a folder on disk`}
+                  onClick={browse}
+                  size="icon"
+                >
+                  <FolderOpenIcon />
+                </Button>
+              )}
+              <Button type="submit" disabled={!path.trim()}>{gt`Add`}</Button>
+            </form>
+            {error && (
+              <p role="alert" className="mt-2 text-sm text-destructive">
+                {error}
+              </p>
             )}
-            <Button type="submit" disabled={!path.trim()}>{gt`Add`}</Button>
-          </form>
-          {error && (
-            <p role="alert" className="mt-2 text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          {roots.length > 0 && (
-            <ul className="mt-4 divide-y divide-border">
-              {roots.map((root) => (
-                <li key={root} className="flex items-center gap-2 py-1.5">
-                  <code className="min-w-0 flex-1 break-all text-xs" dir="ltr">
-                    {root}
-                  </code>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost-muted"
-                    aria-label={gt`Remove ${{ name: root }}`}
-                    onClick={() => onChange(roots.filter((item) => item !== root))}
-                  >
-                    <XIcon />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
+            {roots.length > 0 && (
+              <ul className="mt-4 divide-y divide-border">
+                {roots.map((root) => (
+                  <li key={root} className="flex items-center gap-2 py-1.5">
+                    <code className="min-w-0 flex-1 break-all text-xs" dir="ltr">
+                      {root}
+                    </code>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost-muted"
+                      aria-label={gt`Remove ${{ name: root }}`}
+                      onClick={() => onChange(roots.filter((item) => item !== root))}
+                    >
+                      <XIcon />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </fieldset>
+          {children}
         </DialogPanel>
         <DialogFooter>
-          <Button onClick={onClose}>
+          <Button disabled={busy} onClick={onClose}>
             <T>Done</T>
           </Button>
         </DialogFooter>

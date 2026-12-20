@@ -52,6 +52,8 @@ import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton } from "../ui/sidebar";
 import { buildProjectFolders, visibleFolderRows } from "./projectFolders";
+import { useWorkspaceProjects } from "./workspaceProjects";
+import { useWorkspaceFiles } from "./useWorkspaceFiles";
 import { ProjectWorkspacesDialog } from "./ProjectWorkspacesDialog";
 
 const FolderPaths = Schema.Array(Schema.String);
@@ -146,6 +148,8 @@ export function SidebarProjectScopeMenu({
     query: "",
   });
   const [roots, setRoots] = useLocalStorage("t3:sidebar:workspaces", EMPTY_PATHS, FolderPaths);
+  const localProjects = useWorkspaceProjects(primaryEnvironmentId);
+  const files = useWorkspaceFiles(localProjects, roots, setRoots);
   const [collapsed, setCollapsed] = useLocalStorage(
     "t3:sidebar:collapsed-folders",
     EMPTY_PATHS,
@@ -192,6 +196,7 @@ export function SidebarProjectScopeMenu({
           roots,
           otherLabel,
           openPins,
+          files.names,
         )
       : null;
   const rows = tree ? visibleFolderRows(tree, collapsed) : null;
@@ -288,7 +293,13 @@ export function SidebarProjectScopeMenu({
             new Set(scopeGroups.filter((group) => group.pinned).map((group) => group.projectKey)),
           );
           if (collapsed.length && scopedProjectGroups.length) {
-            const selectedTree = buildProjectFolders(scopedProjectGroups, roots, otherLabel);
+            const selectedTree = buildProjectFolders(
+              scopedProjectGroups,
+              roots,
+              otherLabel,
+              null,
+              files.names,
+            );
             const reveal = new Set(
               [...selectedTree.parents.values()].flat().map((node) => node.key),
             );
@@ -661,8 +672,14 @@ export function SidebarProjectScopeMenu({
             setRoots(next);
             if (next.length === 0) setCollapsed([]);
           }}
-          onClose={() => setManaging(false)}
-        />
+          busy={files.busy}
+          onClose={() => {
+            files.cancelPreview();
+            setManaging(false);
+          }}
+        >
+          {files.panel}
+        </ProjectWorkspacesDialog>
       )}
     </>
   );

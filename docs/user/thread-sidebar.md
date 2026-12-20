@@ -10,6 +10,8 @@ Choose **Add workspace** and enter a parent folder such as `/work`. On desktop y
 
 Select a folder to expand or collapse it. Search by name or path to find projects even inside collapsed folders. **Workspace folders** lets you add more roots or remove them on this device. The most specific matching root wins. Projects outside the configured roots appear under **Other projects**. Removing the last root restores the flat list and keeps all projects and files.
 
+On the custom desktop frontend, choose **Preview import** or **Export** in the workspace dialog to [save and restore workspace folders](workspace-configuration.md). The file includes project paths for the local server.
+
 If you have multiple environments, expand **All environments** and uncheck the ones you want to hide. This also hides their drafts and search results. Check **All environments** to show everything again.
 
 The app remembers your choices on this device. New environments appear by default. If you hide the last environment that contains your selected project, the filter switches to **All projects**. If you uncheck every environment, the app remembers the project and restores it when you select an environment that contains it.
