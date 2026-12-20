@@ -132,6 +132,7 @@ export interface VirtualizedComboboxListProps {
   readonly extraData?: unknown;
   /** Estimated row height in px used for first-frame sizing before measurement. */
   readonly estimatedItemSize?: number;
+  readonly maxListHeight?: number | undefined;
   /** Index to bring into view on open when reopening with a deep selection. */
   readonly initialSelectedIndex?: number;
   /** Current search query; transitions reset scroll to top while filtering. */
@@ -157,6 +158,7 @@ function VirtualizedComboboxListInner({
   renderItem,
   extraData,
   estimatedItemSize = DEFAULT_ESTIMATED_ITEM_SIZE,
+  maxListHeight = MAX_LIST_HEIGHT,
   initialSelectedIndex,
   searchQuery,
   "aria-multiselectable": ariaMultiselectable,
@@ -171,7 +173,7 @@ function VirtualizedComboboxListInner({
   const pinnedIndex = resolvePinnedIndex(items, highlight);
 
   const estimatedContentHeight = items.length * estimatedItemSize + LIST_VERTICAL_PADDING * 2;
-  const estimatedHeight = Math.min(estimatedContentHeight, MAX_LIST_HEIGHT);
+  const estimatedHeight = Math.min(estimatedContentHeight, maxListHeight);
   const [initialScrollIndex] = useState(() =>
     initialSelectedIndex !== undefined && initialSelectedIndex > 0 && items.length > 5
       ? { index: initialSelectedIndex, viewPosition: 0.5 }
@@ -186,7 +188,7 @@ function VirtualizedComboboxListInner({
     height: null,
     topFade: false,
     bottomFade: false,
-    overflows: estimatedContentHeight > MAX_LIST_HEIGHT,
+    overflows: estimatedContentHeight > maxListHeight,
   });
 
   const prevSearchRef = useRef((searchQuery ?? "").trim());
@@ -213,10 +215,10 @@ function VirtualizedComboboxListInner({
     const metrics = listRef.current?.getState();
     if (!metrics) return;
     const contentLength = Math.ceil(metrics.contentLength);
-    const nextHeight = contentLength > 0 ? Math.min(contentLength, MAX_LIST_HEIGHT) : null;
+    const nextHeight = contentLength > 0 ? Math.min(contentLength, maxListHeight) : null;
     const nextTopFade = !metrics.isAtStart;
     const nextBottomFade = !metrics.isAtEnd;
-    const nextOverflows = contentLength > MAX_LIST_HEIGHT || nextTopFade || nextBottomFade;
+    const nextOverflows = contentLength > maxListHeight || nextTopFade || nextBottomFade;
     setLayoutState((current) =>
       current.height === nextHeight &&
       current.topFade === nextTopFade &&

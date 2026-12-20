@@ -3772,26 +3772,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (showRecentSearches) setSearchHighlightKey(null);
             }}
           >
+            <SidebarProjectScopeMenu
+              environments={environments}
+              excludedEnvironmentIds={excludedEnvironmentIds}
+              onChangeEnvironmentFilter={changeEnvironmentFilter}
+              scopeGroups={scopeGroups}
+              scopedProjectGroups={scopedProjectGroups}
+              projectScopeKeys={projectScopeKeys}
+              showProjectEnvironments={showProjectEnvironments}
+              primaryEnvironmentId={primaryEnvironmentId}
+              environmentMachineById={environmentMachineById}
+              keybindings={keybindings}
+              onSetProjectScopeKeys={setProjectScopeKeys}
+              onToggleProjectScopeKey={toggleProjectScopeKey}
+              onOpenProjectSettings={openProjectSettings}
+              onOpenAddProject={openAddProjectCommandPalette}
+            />
             <SidebarThreadHeader
-              hasProjects={projects.length > 0 || excludedIds.length > 0}
-              projectScope={
-                <SidebarProjectScopeMenu
-                  environments={environments}
-                  excludedEnvironmentIds={excludedEnvironmentIds}
-                  onChangeEnvironmentFilter={changeEnvironmentFilter}
-                  scopeGroups={scopeGroups}
-                  scopedProjectGroups={scopedProjectGroups}
-                  projectScopeKeys={projectScopeKeys}
-                  showProjectEnvironments={showProjectEnvironments}
-                  primaryEnvironmentId={primaryEnvironmentId}
-                  environmentMachineById={environmentMachineById}
-                  keybindings={keybindings}
-                  onSetProjectScopeKeys={setProjectScopeKeys}
-                  onToggleProjectScopeKey={toggleProjectScopeKey}
-                  onOpenProjectSettings={openProjectSettings}
-                  onOpenAddProject={openAddProjectCommandPalette}
-                />
-              }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}

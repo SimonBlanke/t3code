@@ -5,8 +5,18 @@ import type {
   EnvironmentMachineKind,
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { part, plural, T, useGT } from "gt-react";
-import { CheckIcon, FolderIcon, FolderPlusIcon, ListFilterIcon, SettingsIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  FoldersIcon,
+  SettingsIcon,
+  PinIcon,
+} from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -16,6 +26,7 @@ import {
   useState,
 } from "react";
 
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -38,7 +49,13 @@ import {
   ComboboxTrigger,
 } from "../ui/combobox";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
-import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarMenuButton } from "../ui/sidebar";
+import { buildProjectFolders, visibleFolderRows } from "./projectFolders";
+import { ProjectWorkspacesDialog } from "./ProjectWorkspacesDialog";
+
+const FolderPaths = Schema.Array(Schema.String);
+const EMPTY_PATHS: readonly string[] = [];
 
 const ALL_PROJECTS_SCOPE_VALUE = "all";
 
@@ -122,16 +139,21 @@ export function SidebarProjectScopeMenu({
             },
           )}`;
 
-  const projectLabel =
-    scopedProjectGroups.length > 0
-      ? gt`Projects: ${{ projects: scopedProjectGroups.map((project) => project.displayName).join(", ") }}`
-      : gt`Projects`;
+  const projectNames = scopedProjectGroups.map((project) => project.displayName).join(", ");
+  const projectLabel = projectNames ? gt`Projects: ${{ projects: projectNames }}` : gt`Projects`;
   const [menuState, dispatchMenu] = useReducer(reduceSidebarProjectScopeMenuState, {
     open: false,
     query: "",
   });
-  const [popupMounted, setPopupMounted] = useState(false);
-  const hasPopupContent = menuState.open || popupMounted;
+  const [roots, setRoots] = useLocalStorage("t3:sidebar:workspaces", EMPTY_PATHS, FolderPaths);
+  const [collapsed, setCollapsed] = useLocalStorage(
+    "t3:sidebar:collapsed-folders",
+    EMPTY_PATHS,
+    FolderPaths,
+  );
+  const [managing, setManaging] = useState(false);
+  const [openPins, setOpenPins] = useState<ReadonlySet<string> | null>(null);
+  const hasPopupContent = menuState.open || openPins !== null;
   const baseFilter = ComboboxPrimitive.useFilter();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
   const combobox = useVirtualizedCombobox();
@@ -162,13 +184,34 @@ export function SidebarProjectScopeMenu({
       : (orderedKeys.find((key) => key === (projectScopeKeys[0] ?? ALL_PROJECTS_SCOPE_VALUE)) ??
         ALL_PROJECTS_SCOPE_VALUE);
 
+  const otherLabel = gt`Other projects`;
+  const tree =
+    hasPopupContent && roots.length > 0
+      ? buildProjectFolders(
+          orderedKeys.flatMap((key) => projectGroupByScopeKey.get(key) ?? []),
+          roots,
+          otherLabel,
+          openPins,
+        )
+      : null;
+  const rows = tree ? visibleFolderRows(tree, collapsed) : null;
+  const items = rows
+    ? [ADD_PROJECT_SCOPE_ITEM_VALUE, ALL_PROJECTS_SCOPE_VALUE, ...rows.keys]
+    : orderedKeys;
   const initialSelectedIndex =
-    hasPopupContent && projectScopeKeys.length > 0 ? orderedKeys.indexOf(projectScopeKeys[0]!) : -1;
+    hasPopupContent && projectScopeKeys.length > 0 ? items.indexOf(projectScopeKeys[0]!) : -1;
+  const projectForKey = (key: string) =>
+    projectGroupByScopeKey.get(tree?.shortcuts.get(key) ?? key);
+  function toggleFolder(key: string) {
+    setCollapsed((keys) =>
+      keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key],
+    );
+  }
 
   const normalizedQuery = hasPopupContent ? menuState.query.trim().normalize("NFC") : "";
   const filteredKeys: readonly string[] =
     !hasPopupContent || normalizedQuery.length === 0
-      ? orderedKeys
+      ? items
       : orderedKeys.filter((key) => {
           if (key === ALL_PROJECTS_SCOPE_VALUE || key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
             return false;
@@ -176,14 +219,17 @@ export function SidebarProjectScopeMenu({
           const project = projectGroupByScopeKey.get(key);
           return (
             project !== undefined &&
-            baseFilter.contains(project.displayName.normalize("NFC"), normalizedQuery)
+            (baseFilter.contains(project.displayName.normalize("NFC"), normalizedQuery) ||
+              project.memberProjects.some((member) =>
+                baseFilter.contains(member.workspaceRoot.normalize("NFC"), normalizedQuery),
+              ))
           );
         });
 
   const labelForKey = (key: string) => {
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) return gt`Add project`;
     if (key === ALL_PROJECTS_SCOPE_VALUE) return gt`All projects`;
-    return projectGroupByScopeKey.get(key)?.displayName ?? key;
+    return rows?.folders.get(key)?.label ?? projectForKey(key)?.displayName ?? key;
   };
 
   const pinShortcutLabel = hasPopupContent
@@ -222,11 +268,13 @@ export function SidebarProjectScopeMenu({
     environmentMachineById,
     pinShortcutLabel,
     scopeGroups,
+    rows,
+    collapsed,
   };
 
-  return (
+  const picker = (
     <Combobox
-      items={orderedKeys}
+      items={normalizedQuery ? orderedKeys : items}
       filteredItems={filteredKeys}
       autoHighlight
       virtualized
@@ -236,13 +284,23 @@ export function SidebarProjectScopeMenu({
         if (eventDetails.isCanceled) return;
         if (open) {
           suppressNextScopeChangeRef.current = false;
-          setPopupMounted(true);
+          setOpenPins(
+            new Set(scopeGroups.filter((group) => group.pinned).map((group) => group.projectKey)),
+          );
+          if (collapsed.length && scopedProjectGroups.length) {
+            const selectedTree = buildProjectFolders(scopedProjectGroups, roots, otherLabel);
+            const reveal = new Set(
+              [...selectedTree.parents.values()].flat().map((node) => node.key),
+            );
+            const next = collapsed.filter((key) => !reveal.has(key));
+            if (next.length !== collapsed.length) setCollapsed(next);
+          }
         }
         if (!open) combobox.clearHighlight();
         dispatchMenu({ type: "open-changed", open });
       }}
       onOpenChangeComplete={(open) => {
-        if (!open) setPopupMounted(false);
+        if (!open) setOpenPins(null);
       }}
       onItemHighlighted={(key, eventDetails) => {
         combobox.onItemHighlighted(menuState.open, key, eventDetails);
@@ -254,6 +312,12 @@ export function SidebarProjectScopeMenu({
           return;
         }
         if (!key) return;
+        if (rows?.folders.has(key)) {
+          eventDetails.cancel();
+          toggleFolder(key);
+          return;
+        }
+        const target = tree?.shortcuts.get(key) ?? key;
         if (
           key !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
           key !== ALL_PROJECTS_SCOPE_VALUE &&
@@ -262,16 +326,17 @@ export function SidebarProjectScopeMenu({
         ) {
           // Canceling skips Base UI's commit, which would freeze the search query, and its close.
           eventDetails.cancel();
-          onToggleProjectScopeKey(key);
+          onToggleProjectScopeKey(target);
           return;
         }
-        commitKeySelection(key);
+        commitKeySelection(target);
       }}
     >
       <ComboboxTrigger
         render={
-          <SidebarHeaderIconButton
-            label={
+          <SidebarMenuButton
+            type="button"
+            aria-label={
               filtered
                 ? gt`${{ projects: projectLabel }} · ${{ environments: environmentLabel }}`
                 : projectLabel
@@ -308,22 +373,26 @@ export function SidebarProjectScopeMenu({
             />
           </span>
         ) : (
-          <ListFilterIcon className="size-4" />
+          <FoldersIcon className="size-4" />
         )}
+        <span className="min-w-0 flex-1 truncate text-start">
+          {projectNames || gt`All projects`}
+        </span>
+        <ChevronDownIcon className="size-3.5" />
         {filtered ? (
           <span
             aria-hidden
-            className="absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-sidebar"
+            className="size-1.5 shrink-0 rounded-full bg-warning ring-2 ring-sidebar"
           />
         ) : null}
       </ComboboxTrigger>
       {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
       <ComboboxPopup
-        maxHeight={showEnvironmentFilter ? "available" : "default"}
+        maxHeight="available"
         aria-label={gt`Projects`}
         align="start"
         collisionAvoidance={{ side: "flip", align: "shift" }}
-        className="w-[min(18rem,var(--available-width))] overflow-hidden"
+        className="w-[min(23rem,var(--available-width))] overflow-hidden"
         finalFocus={(closeType) => closeType === "keyboard"}
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
@@ -336,7 +405,23 @@ export function SidebarProjectScopeMenu({
               return;
             }
             const scopeKey = combobox.getHighlightedKey();
-            const project = scopeKey ? projectGroupByScopeKey.get(scopeKey) : null;
+            const project = scopeKey ? projectForKey(scopeKey) : null;
+            if (
+              scopeKey &&
+              rows?.folders.has(scopeKey) &&
+              !menuState.query &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.metaKey &&
+              !event.shiftKey &&
+              (event.key === "ArrowRight" || event.key === "ArrowLeft")
+            ) {
+              event.preventDefault();
+              if ((event.key === "ArrowRight") === collapsed.includes(scopeKey)) {
+                toggleFolder(scopeKey);
+              }
+              return;
+            }
             // The thread pin shortcut pins the highlighted project here.
             if (
               project &&
@@ -374,6 +459,7 @@ export function SidebarProjectScopeMenu({
           items={filteredKeys}
           controller={combobox}
           extraData={listExtraData}
+          maxListHeight={tree ? 528 : undefined}
           initialSelectedIndex={initialSelectedIndex}
           searchQuery={menuState.query}
           aria-multiselectable
@@ -399,9 +485,42 @@ export function SidebarProjectScopeMenu({
                 </ComboboxItem>
               );
             }
-            const project = projectGroupByScopeKey.get(key) ?? null;
+            const folder = rows?.folders.get(key);
+            if (folder) {
+              const closed = collapsed.includes(key);
+              const Chevron = closed ? ChevronRightIcon : ChevronDownIcon;
+              return (
+                <ComboboxItem
+                  key={key}
+                  index={index}
+                  hideIndicator
+                  value={key}
+                  aria-label={folder.label}
+                  aria-posinset={index + 1}
+                  aria-setsize={filteredKeys.length}
+                  aria-description={closed ? gt`Collapsed` : gt`Expanded`}
+                >
+                  <span
+                    className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium"
+                    style={{ paddingInlineStart: Math.min(folder.depth, 8) * 14 }}
+                  >
+                    <Chevron aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                    <FolderIcon aria-hidden className="size-4 shrink-0" />
+                    <span className="truncate">{folder.label}</span>
+                    <span className="ms-auto text-xs tabular-nums text-muted-foreground">
+                      {folder.count}
+                    </span>
+                  </span>
+                </ComboboxItem>
+              );
+            }
+            const project = projectForKey(key);
+            const parents = tree?.parents.get(key);
+            const searching = normalizedQuery.length > 0;
+            const shortcut = tree?.shortcuts.has(key);
+            const depth = searching ? 0 : (parents?.length ?? 0);
             const isSelected = project
-              ? projectScopeKeySet.has(key)
+              ? projectScopeKeySet.has(project.projectKey)
               : projectScopeKeys.length === 0;
             return (
               <ComboboxItem
@@ -412,30 +531,54 @@ export function SidebarProjectScopeMenu({
                 hideIndicator
                 value={key}
                 aria-selected={isSelected}
+                aria-label={label}
                 // The icon badge marks selection; Base UI's single value would shade one row.
                 data-selected={undefined}
                 onContextMenu={(event) => {
                   if (project) handleProjectSettings(event, project);
                 }}
               >
-                <ProjectScopeRowIcon isSelected={isSelected}>
-                  {project ? (
-                    <ProjectFavicon
-                      project={project}
-                      fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
-                      className="size-4 shrink-0"
-                      defer
+                <SharedTooltipTrigger
+                  label={project?.workspaceRoot}
+                  disabled={!project}
+                  side="right"
+                  render={
+                    <span
+                      className="flex min-w-0 flex-1 items-center gap-2"
+                      style={{ paddingInlineStart: depth ? Math.min(depth, 8) * 14 + 22 : 0 }}
                     />
-                  ) : (
-                    <FolderIcon className="size-4 shrink-0" />
-                  )}
-                </ProjectScopeRowIcon>
-                <span
-                  className="min-w-0 truncate text-sm"
-                  dir={project ? textDirection(label) : undefined}
+                  }
                 >
-                  {label}
-                </span>
+                  {shortcut && (
+                    <PinIcon
+                      aria-label={gt`Pinned`}
+                      className="size-3 shrink-0 text-muted-foreground"
+                    />
+                  )}
+                  <ProjectScopeRowIcon isSelected={isSelected}>
+                    {project ? (
+                      <ProjectFavicon
+                        project={project}
+                        fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
+                        className="size-4 shrink-0"
+                        defer
+                      />
+                    ) : (
+                      <FolderIcon className="size-4 shrink-0" />
+                    )}
+                  </ProjectScopeRowIcon>
+                  <span
+                    className="flex min-w-0 flex-col text-sm"
+                    dir={project ? textDirection(label) : undefined}
+                  >
+                    <span className="truncate">{label}</span>
+                    {searching && parents && (
+                      <span dir="ltr" className="truncate text-xs text-muted-foreground">
+                        {parents.map((parent) => parent.label).join(" / ")}
+                      </span>
+                    )}
+                  </span>
+                </SharedTooltipTrigger>
                 {project && showProjectEnvironments ? (
                   <ProjectEnvironmentBadge
                     group={project}
@@ -490,7 +633,37 @@ export function SidebarProjectScopeMenu({
             onChange={onChangeEnvironmentFilter}
           />
         ) : null}
+        <div className="shrink-0 border-t border-border/70 p-1">
+          <Button
+            variant="ghost-muted"
+            size="sm"
+            className="w-full"
+            onClick={() => {
+              dispatchMenu({ type: "open-changed", open: false });
+              setManaging(true);
+            }}
+          >
+            <FoldersIcon />
+            {roots.length ? gt`Workspace folders` : gt`Add workspace`}
+          </Button>
+        </div>
       </ComboboxPopup>
     </Combobox>
+  );
+
+  return (
+    <>
+      {picker}
+      {managing && (
+        <ProjectWorkspacesDialog
+          roots={roots}
+          onChange={(next) => {
+            setRoots(next);
+            if (next.length === 0) setCollapsed([]);
+          }}
+          onClose={() => setManaging(false)}
+        />
+      )}
+    </>
   );
 }

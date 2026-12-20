@@ -162,6 +162,77 @@ describe("sidebar header new thread", () => {
   });
 });
 
+it("keeps projects reachable across folder collapse, path search and workspace removal", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const ui = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+  const projects = [
+    { ...project("t3code"), workspaceRoot: "/work/800-projects/t3code" },
+    { ...project("stt-service"), workspaceRoot: "/work/950-tools/stt-service" },
+    { ...project("ticket-tracker"), workspaceRoot: "/work/950-tools/ticket-tracker" },
+    { ...project("Hyperactive"), workspaceRoot: "/work-rest/000-hyperactive/Hyperactive" },
+  ];
+  vi.mocked(useProjects).mockReturnValue(projects);
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  stack.defer(() => {
+    localStorage.removeItem("t3:sidebar:workspaces");
+    localStorage.removeItem("t3:sidebar:collapsed-folders");
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </div>
+    </SidebarProvider>,
+  );
+  const trigger = screen.getByRole("combobox", { name: /^Projects/ });
+  await trigger.click();
+  await page.getByRole("button", { name: "Add workspace" }).click();
+  const path = page.getByRole("textbox", { name: "Workspace path" });
+  await path.fill("/work/");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await trigger.click();
+  const tools = page.getByRole("option", { name: "950-tools" });
+  const speech = page.getByRole("option", { name: "stt-service" });
+  await expect.element(tools).toBeVisible();
+  await expect.element(page.getByRole("option", { name: "Other projects" })).toBeInTheDocument();
+  await expect.element(speech).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}{ArrowLeft}");
+  await expect.element(tools).not.toBeInTheDocument();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(tools).toBeVisible();
+  await tools.click();
+  await expect.element(speech).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await trigger.click();
+  await expect.element(tools).toBeVisible();
+  await expect.element(speech).not.toBeInTheDocument();
+  await userEvent.type(page.getByPlaceholder("Search projects..."), "950-tools/stt");
+  await expect.element(speech).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(trigger).toHaveAccessibleName("Projects: stt-service");
+  expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+    "local:/work/950-tools/stt-service",
+  ]);
+  await trigger.click();
+  await expect.element(speech).toBeVisible();
+  await page.getByRole("button", { name: "Workspace folders" }).click();
+  await page.getByRole("button", { name: "Remove /work" }).click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await trigger.click();
+  await expect.element(speech).toBeVisible();
+  await expect.element(tools).not.toBeInTheDocument();
+});
+
 it("hides and restores an environment's threads and drafts from the project picker", async () => {
   using stack = new DisposableStack();
   const style = document.createElement("style");
@@ -571,7 +642,7 @@ describe("sidebar render isolation", () => {
     // Search stays isolated from thread rows, commits via Enter, and deep reopen skips row 0..5.
     const beforeSearch = rowRenders();
     await userEvent.type(searchInput, "project-095");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "project-095" })).toBeVisible();
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
     await userEvent.keyboard("{Enter}");
     await expect.element(searchInput).not.toBeInTheDocument();
@@ -582,14 +653,14 @@ describe("sidebar render isolation", () => {
     vi.mocked(projectFaviconUrlAtom).mockClear();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
     const reopenedSearch = page.getByPlaceholder("Search projects...");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "project-095" })).toBeVisible();
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
 
     await userEvent.type(reopenedSearch, "project-001");
     await expect.element(page.getByText("project-001")).toBeVisible();
     await userEvent.clear(reopenedSearch);
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "project-095" })).toBeVisible();
 
     await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
     await vi.waitFor(() =>

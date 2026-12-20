@@ -4,7 +4,13 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 ## Filter the thread list
 
-On web and desktop, open **Projects** beside Search. If you have multiple environments, expand **All environments** and uncheck the ones you want to hide. This also hides their drafts and search results. Check **All environments** to show everything again.
+On web and desktop, open **All projects** or the selected project name above Search. Choose a project to filter the thread list. Shift-click to toggle several projects.
+
+Choose **Add workspace** and enter a parent folder such as `/work`. On desktop you can also browse for it. Choose **Add** and **Done**, then reopen the menu. A project already added at `/work/tools/editor` appears under **work → tools → editor**. Use **Add project** to register individual projects. The menu derives folders from existing project paths without scanning your disk.
+
+Select a folder to expand or collapse it. Search by name or path to find projects even inside collapsed folders. **Workspace folders** lets you add more roots or remove them on this device. The most specific matching root wins. Projects outside the configured roots appear under **Other projects**. Removing the last root restores the flat list and keeps all projects and files.
+
+If you have multiple environments, expand **All environments** and uncheck the ones you want to hide. This also hides their drafts and search results. Check **All environments** to show everything again.
 
 The app remembers your choices on this device. New environments appear by default. If you hide the last environment that contains your selected project, the filter switches to **All projects**. If you uncheck every environment, the app remembers the project and restores it when you select an environment that contains it.
 
