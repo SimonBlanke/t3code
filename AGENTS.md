@@ -1,5 +1,42 @@
 # T3 Code
 
+## Personal Fork
+
+This checkout is the owner's personal fork. Optimize for their desktop workflow. The upstream guidance below still applies where it fits. A personal feature can stay desktop-only. Keep work local and leave Git writes to the owner.
+
+The official T3 Code desktop app runs its bundled server and loads our custom frontend from disk. Keep changes in `apps/web` whenever possible. Preserve the hierarchical project picker, workspace folders, and JSON import and export when updating from upstream. The owner prefers manual import and export. Auto-save is optional and off by default.
+
+### Personal project list
+
+The owner maintains `../../950-tools/t3-config/workspaces.json` relative to the repository root. This file is outside the checkout. Only change it at the owner's explicit request. Never regenerate it from the workspace registry, a directory scan, or T3's database. Omitted projects may have been removed deliberately. Use separate fixtures for tests.
+
+See [workspace configuration](docs/user/workspace-configuration.md) for the file format and storage details. Import merges projects. Removing a path from the JSON leaves the project registered in T3, so a later export can include it again.
+
+### Build and activate the desktop frontend
+
+1. Check the installed desktop version and its exact source revision before building. For the verified 0.1.17 build, the desktop revision was `7d83e0cad934`. Its web manifest still reported 0.1.16. The fork's upstream base was 537 commits ahead, so matching version strings alone do not establish compatibility.
+
+2. Use a separate local source directory at the matching desktop revision with the fork's frontend changes applied and dependencies installed. The original picker and configuration changes are in `4cbddbe54b` and `48c00f6991`. Preserve later personal changes too. Run the focused sidebar and workspace tests before building.
+
+3. From that source directory's root, build into a fresh folder so the previous frontend stays available. This example is for 0.1.17. Update the version and revision together for a new desktop release.
+
+   ```bash
+   (
+     set -eu
+     cd apps/web
+     builds="$HOME/.local/share/t3-workspaces"
+     mkdir -p "$builds"
+     output=$(mktemp -d "$builds/0.1.17-7d83e0cad934-XXXXXXXX")
+     APP_VERSION=0.1.17 ../../node_modules/.bin/vp build --outDir "$output"
+     test -f "$output/index.html"
+     printf '%s\n' "$output"
+   )
+   ```
+
+4. In the desktop app, press **Alt**, choose **Ansicht → Eigenes Frontend verwenden…**, select the printed directory and confirm **Vertrauen und verwenden**. To roll back, select the previous directory the same way. The 0.1.17 build with import and export is in `~/.local/share/t3-workspaces/0.1.17-config`.
+
+## Upstream project
+
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
