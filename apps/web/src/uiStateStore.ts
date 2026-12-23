@@ -408,8 +408,13 @@ const debouncedPersistState = new Debouncer(
   { wait: 500 },
 );
 
+// Additional windows start unfiltered and must not overwrite the primary window's saved scope.
+const additionalWindow =
+  typeof window !== "undefined" && window.desktopBridge?.isAdditionalWindow === true;
+
 export const useUiStateStore = create<UiStateStore>((set) => ({
   ...(readPersistedState() ?? initialState),
+  ...(additionalWindow ? { sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] } : {}),
   markThreadVisited: (threadId, visitedAt) =>
     set((state) => {
       const next = markThreadVisited(state, threadId, visitedAt);
@@ -442,10 +447,13 @@ useUiStateStore.subscribe((state, previous) => {
   if (state.projectOrder !== previous.projectOrder) {
     pendingPreferences.projectOrder = state.projectOrder;
   }
-  if (state.sidebarExcludedEnvironmentIds !== previous.sidebarExcludedEnvironmentIds) {
+  if (
+    !additionalWindow &&
+    state.sidebarExcludedEnvironmentIds !== previous.sidebarExcludedEnvironmentIds
+  ) {
     pendingPreferences.sidebarExcludedEnvironmentIds = state.sidebarExcludedEnvironmentIds;
   }
-  if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) {
+  if (!additionalWindow && state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) {
     pendingPreferences.sidebarProjectScopeKeys = state.sidebarProjectScopeKeys;
   }
   if (state.defaultAdvertisedEndpointKey !== previous.defaultAdvertisedEndpointKey) {

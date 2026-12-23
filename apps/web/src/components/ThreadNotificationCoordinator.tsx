@@ -177,7 +177,7 @@ export function startThreadNotifications(
     setNotificationBadge(0);
   };
 
-  const present = (
+  const present = async (
     environmentId: EnvironmentId,
     state: NotificationState,
     kind: ThreadNotificationKind,
@@ -212,7 +212,20 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
-    if (hasNotificationSound(mode)) {
+    // Only windows whose project filters include this thread compete for sound and OS alerts.
+    const claim = window.desktopBridge?.claimThreadAlert;
+    const ownsAlert =
+      !claim ||
+      mode === "off" ||
+      (await claim(
+        JSON.stringify([
+          environmentId,
+          thread.id,
+          kind,
+          kind === "completion" ? state.completedAt : state.attention,
+        ]),
+      ));
+    if (ownsAlert && hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
       );
@@ -266,6 +279,7 @@ export function startThreadNotifications(
       return;
     }
     if (
+      !ownsAlert ||
       !hasDesktopNotifications(mode) ||
       (document.visibilityState === "visible" && document.hasFocus()) ||
       typeof Notification === "undefined" ||
@@ -398,7 +412,9 @@ export function startThreadNotifications(
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);
           if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
-            present(environmentId, state, kind, m);
+            void present(environmentId, state, kind, m).catch((cause) => {
+              console.error("Could not present thread notification", cause);
+            });
           }
         });
       }),

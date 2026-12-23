@@ -210,26 +210,42 @@ function mergeComposerDraftStates(
     const value = Equal.equals(local[key], baseline[key]) ? stored[key] : local[key];
     return value === undefined ? {} : { [key]: value };
   };
+  const draftsByThreadKey = mergeDraftRecord(
+    stored.draftsByThreadKey,
+    local.draftsByThreadKey,
+    baseline.draftsByThreadKey,
+    // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
+    // removed. A message typed after a send has no images of its own and must not gain any.
+    (draft, previous, saved, key) =>
+      (draft.attachments.length > 0 || !cleared.has(key)) &&
+      persistedComposerDraftHasUserContent(previous) &&
+      persistedComposerDraftHasUserContent(draft) &&
+      Equal.equals(draft.attachments, previous.attachments)
+        ? { ...draft, attachments: saved?.attachments ?? [] }
+        : draft,
+  );
+  const draftThreadsByThreadKey = mergeDraftRecord(
+    stored.draftThreadsByThreadKey,
+    local.draftThreadsByThreadKey,
+    baseline.draftThreadsByThreadKey,
+  );
+  // A new window replaces the empty project draft it loaded. The old window may type
+  // before or after that write. Its prompt needs the original session to stay reachable.
+  for (const [key, session] of Object.entries(baseline.draftThreadsByThreadKey)) {
+    if (draftThreadsByThreadKey[key] !== undefined || session.promotedTo != null) continue;
+    const previous = baseline.draftsByThreadKey[key];
+    if (previous && persistedComposerDraftHasUserContent(previous)) continue;
+    const saved = stored.draftsByThreadKey[key];
+    const draft = draftsByThreadKey[key] ?? saved;
+    if (!draft || !persistedComposerDraftHasUserContent(draft)) continue;
+    const owner = local.draftThreadsByThreadKey[key] ?? stored.draftThreadsByThreadKey[key];
+    if (!owner || owner.promotedTo != null) continue;
+    draftThreadsByThreadKey[key] = owner;
+    draftsByThreadKey[key] = draft;
+  }
   return {
-    draftsByThreadKey: mergeDraftRecord(
-      stored.draftsByThreadKey,
-      local.draftsByThreadKey,
-      baseline.draftsByThreadKey,
-      // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
-      // removed. A message typed after a send has no images of its own and must not gain any.
-      (draft, previous, saved, key) =>
-        (draft.attachments.length > 0 || !cleared.has(key)) &&
-        persistedComposerDraftHasUserContent(previous) &&
-        persistedComposerDraftHasUserContent(draft) &&
-        Equal.equals(draft.attachments, previous.attachments)
-          ? { ...draft, attachments: saved?.attachments ?? [] }
-          : draft,
-    ),
-    draftThreadsByThreadKey: mergeDraftRecord(
-      stored.draftThreadsByThreadKey,
-      local.draftThreadsByThreadKey,
-      baseline.draftThreadsByThreadKey,
-    ),
+    draftsByThreadKey,
+    draftThreadsByThreadKey,
     logicalProjectDraftThreadKeyByLogicalProjectKey: mergeDraftRecord(
       stored.logicalProjectDraftThreadKeyByLogicalProjectKey,
       local.logicalProjectDraftThreadKeyByLogicalProjectKey,

@@ -83,12 +83,12 @@ export async function pickWorkspaceFile() {
   return handles ? openFile(handles[0]!) : null;
 }
 
-export async function exportWorkspaceFile(contents: string) {
+export async function pickWorkspaceExport() {
   const handle = await window
     .showSaveFilePicker({ ...options, suggestedName: "workspaces.json" })
     .catch(cancelled);
   if (!handle) return null;
-  return saveWorkspaceFile(await openFile(handle), contents);
+  return openFile(handle);
 }
 
 export async function canWriteWorkspaceFile(file: WorkspaceFile, request = false) {

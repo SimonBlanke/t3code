@@ -1153,6 +1153,9 @@ export interface DesktopBridge {
    * Renderer `window.focus()` cannot raise an Electron window, and on Wayland
    * only the main process can spend a notification click's activation token.
    */
+  isAdditionalWindow?: boolean;
+  newWindow?: () => Promise<void>;
+  claimThreadAlert?: (key: string) => Promise<boolean>;
   revealWindow: () => Promise<void>;
   /**
    * A thread pop-out is an empty window this page draws into. The main process refuses

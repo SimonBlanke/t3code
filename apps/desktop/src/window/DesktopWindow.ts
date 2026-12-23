@@ -525,12 +525,19 @@ export const make = Effect.gen(function* () {
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
   );
-  let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
-  let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
-  // A thread pop-out is an empty window the main renderer draws into, so it shares that page's
-  // process and state. One IPC call from the app's top frame buys one window with that name.
-  const allowedThreadPopoutNames = new Set<string>();
-  const threadPopouts = new Map<string, Electron.BrowserWindow>();
+  const mainWebContentsIds = new Set<number>();
+  let detachRemoteRequestHeaders: (() => void) | undefined;
+  const windowState = new Map<
+    Electron.BrowserWindow,
+    {
+      readonly allowed: Set<string>;
+      readonly popouts: Map<string, Electron.BrowserWindow>;
+      readonly flushBounds: Effect.Effect<void>;
+    }
+  >();
+  const currentState = Effect.map(electronWindow.main, (main) =>
+    Option.isSome(main) ? windowState.get(main.value) : undefined,
+  );
   // The theme as of the last sync, for the title bar of a pop-out opened after it.
   let shouldUseDarkColors = false;
 
@@ -562,7 +569,7 @@ export const make = Effect.gen(function* () {
       direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5),
     );
     if (environment.platform === "darwin") syncMacosWindowButtons(window);
-    for (const popout of threadPopouts.values()) {
+    for (const popout of windowState.get(window)?.popouts.values() ?? []) {
       popout.webContents.setZoomLevel(webContents.getZoomLevel());
       if (environment.platform === "darwin") syncMacosWindowButtons(popout);
     }
@@ -581,6 +588,7 @@ export const make = Effect.gen(function* () {
     const iconOption = getIconOption(iconPaths, environment.platform);
     shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     const persistedSettings = yield* desktopSettings.get;
+    const additional = windowState.size > 0;
     const persistedBounds = persistedSettings.mainWindowBounds;
     const displayBoundsResult = yield* Effect.sync(() => {
       try {
@@ -617,6 +625,7 @@ export const make = Effect.gen(function* () {
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
       webPreferences: {
         preload: environment.preloadPath,
+        ...(additional ? { additionalArguments: ["--t3-additional-window"] } : {}),
         scrollBounce: true,
         // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
         backgroundThrottling: false,
@@ -717,7 +726,8 @@ export const make = Effect.gen(function* () {
         fiber === undefined ? Effect.void : Fiber.join(fiber).pipe(Effect.asVoid),
       ),
     );
-    flushMainWindowBounds = flushBoundsPersist;
+    const allowedThreadPopoutNames = new Set<string>();
+    const threadPopouts = new Map<string, Electron.BrowserWindow>();
 
     yield* previewManager.setMainWindow(window);
     if (yield* Ref.get(desktopState.quitting)) {
@@ -1301,14 +1311,22 @@ export const make = Effect.gen(function* () {
       void runPromise(revealWhenReady);
     });
 
-    // Desktop IPC only answers the main window, so register it before its renderer can call in.
+    // Register the window before its preload can issue synchronous IPC.
+    windowState.set(window, {
+      allowed: allowedThreadPopoutNames,
+      popouts: threadPopouts,
+      flushBounds: flushBoundsPersist,
+    });
+    window.on("focus", () => runFork(electronWindow.setMain(window)));
     yield* electronWindow.setMain(window);
-    remoteRequestHeaderOwner = window;
-    const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
+    // Electron permits only one onBeforeSendHeaders listener per session.
+    const contentsId = window.webContents.id;
+    mainWebContentsIds.add(contentsId);
+    detachRemoteRequestHeaders ??= installMainWindowRemoteRequestHeaderPolicy(
       window.webContents.session,
       {
         desktopOrigin: getDesktopOrigin(environment.isDevelopment),
-        mainWebContentsId: window.webContents.id,
+        mainWebContentsIds,
         clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
         devServerOrigin: Option.getOrUndefined(
           Option.map(environment.devServerUrl, (url) => url.origin),
@@ -1326,9 +1344,11 @@ export const make = Effect.gen(function* () {
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
-      if (remoteRequestHeaderOwner === window) {
-        remoteRequestHeaderOwner = null;
-        detachRemoteRequestHeaders();
+      windowState.delete(window);
+      mainWebContentsIds.delete(contentsId);
+      if (windowState.size === 0) {
+        detachRemoteRequestHeaders?.();
+        detachRemoteRequestHeaders = undefined;
       }
       void runPromise(electronWindow.clearMain(Option.some(window)));
     });
@@ -1475,11 +1495,13 @@ export const make = Effect.gen(function* () {
 
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   yield* powerMonitor.onSimpleEvent("resume", () => {
-    runFork(dispatchRendererEvent(SYSTEM_RESUME_CHANNEL, undefined, { reveal: false }));
+    for (const window of windowState.keys()) {
+      if (!window.isDestroyed()) window.webContents.send(SYSTEM_RESUME_CHANNEL);
+    }
   });
 
   return DesktopWindow.of({
-    createMain: createMain.pipe(Effect.flatMap(requireWindow)),
+    createMain: createMain.pipe(mainWindowMutex.withPermits(1), Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,
     prepareCaptureReveal: Effect.gen(function* () {
@@ -1520,9 +1542,10 @@ export const make = Effect.gen(function* () {
     handleBackendNotReady: Ref.set(backendReadyRef, false).pipe(
       Effect.withSpan("desktop.window.handleBackendNotReady"),
     ),
-    flushMainWindowBounds: Effect.suspend(() => flushMainWindowBounds).pipe(
-      Effect.withSpan("desktop.window.flushMainWindowBounds"),
-    ),
+    flushMainWindowBounds: Effect.flatMap(
+      currentState,
+      (state) => state?.flushBounds ?? Effect.void,
+    ).pipe(Effect.withSpan("desktop.window.flushMainWindowBounds")),
     dispatchMenuAction: Effect.fn("desktop.window.dispatchMenuAction")(function* (action, options) {
       yield* Effect.annotateCurrentSpan({ action });
       yield* dispatchRendererEvent(MENU_ACTION_CHANNEL, action, options);
@@ -1545,16 +1568,14 @@ export const make = Effect.gen(function* () {
       yield* zoomWindow(window.value, direction);
     }),
     allowThreadPopout: Effect.fn("desktop.window.allowThreadPopout")(function* (name) {
-      yield* Effect.sync(() => {
-        allowedThreadPopoutNames.add(name);
-      });
+      (yield* currentState)?.allowed.add(name);
     }),
     revealThreadPopout: Effect.fn("desktop.window.revealThreadPopout")(function* (name) {
-      const popout = threadPopouts.get(name);
+      const popout = (yield* currentState)?.popouts.get(name);
       if (popout && !popout.isDestroyed()) yield* electronWindow.reveal(popout);
     }),
     threadPopout: Effect.fn("desktop.window.threadPopout")(function* (name) {
-      const popout = yield* Effect.sync(() => threadPopouts.get(name));
+      const popout = (yield* currentState)?.popouts.get(name);
       return Option.filter(Option.fromNullishOr(popout), (open) => !open.isDestroyed());
     }),
     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {
@@ -1573,8 +1594,10 @@ export const make = Effect.gen(function* () {
         syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
       );
       // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
-      for (const popout of threadPopouts.values()) {
-        yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
+      for (const { popouts } of windowState.values()) {
+        for (const popout of popouts.values()) {
+          yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
+        }
       }
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });

@@ -330,8 +330,8 @@ export const make = Effect.gen(function* () {
     userId,
     joinPath: path.join,
   });
-  let registeredWebContents: Electron.WebContents | null = null;
-  let detachRendererListeners: (() => void) | null = null;
+  const renderers = new Map<Electron.WebContents, () => void>();
+  let requestOwner: Electron.WebContents | undefined;
 
   const broker = new DesktopAppActivationBroker({
     requestTimeoutMs: REQUEST_TIMEOUT_MS,
@@ -344,11 +344,16 @@ export const make = Effect.gen(function* () {
     },
   });
 
-  const clearRegisteredRenderer = () => {
-    detachRendererListeners?.();
-    detachRendererListeners = null;
-    registeredWebContents = null;
-    broker.clearRenderer();
+  const selectRenderer = () => {
+    const current = Array.from(renderers.keys()).at(-1);
+    if (!current) {
+      broker.clearRenderer();
+      return;
+    }
+    broker.registerRenderer((request) => {
+      current.send(DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL, request);
+      requestOwner = current;
+    });
   };
 
   return DesktopAppActivation.of({
@@ -377,37 +382,42 @@ export const make = Effect.gen(function* () {
         ),
     ).pipe(Effect.asVoid),
     setRendererReady: Effect.fn("DesktopAppActivation.setRendererReady")(function* (ready) {
-      if (!ready) {
-        clearRegisteredRenderer();
-        return;
-      }
       const main = yield* electronWindow.main;
       if (Option.isNone(main)) return;
-      const webContents = main.value.webContents;
-      if (webContents.isDestroyed()) return;
-
-      if (registeredWebContents !== webContents) {
-        clearRegisteredRenderer();
-        registeredWebContents = webContents;
-        const onUnavailable = () => clearRegisteredRenderer();
-        const onNavigation = (
-          event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
-        ) => {
-          if (event.isMainFrame && !event.isSameDocument) clearRegisteredRenderer();
-        };
-        webContents.on("did-start-navigation", onNavigation);
-        webContents.on("render-process-gone", onUnavailable);
-        webContents.once("destroyed", onUnavailable);
-        detachRendererListeners = () => {
-          webContents.removeListener("did-start-navigation", onNavigation);
-          webContents.removeListener("render-process-gone", onUnavailable);
-          webContents.removeListener("destroyed", onUnavailable);
-        };
+      const window = main.value;
+      const webContents = window.webContents;
+      if (!ready) {
+        renderers.get(webContents)?.();
+        return;
       }
-
-      broker.registerRenderer((request) => {
-        webContents.send(DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL, request);
-      });
+      if (webContents.isDestroyed() || renderers.has(webContents)) return;
+      const onFocus = () => {
+        renderers.delete(webContents);
+        renderers.set(webContents, onUnavailable);
+        selectRenderer();
+      };
+      const onNavigation = (
+        event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
+      ) => {
+        if (event.isMainFrame && !event.isSameDocument) onUnavailable();
+      };
+      const onUnavailable = () => {
+        renderers.delete(webContents);
+        window.removeListener("focus", onFocus);
+        webContents.removeListener("did-start-navigation", onNavigation);
+        webContents.removeListener("render-process-gone", onUnavailable);
+        webContents.removeListener("destroyed", onUnavailable);
+        if (requestOwner === webContents) {
+          requestOwner = undefined;
+          broker.clearRenderer();
+        }
+        selectRenderer();
+      };
+      window.on("focus", onFocus);
+      webContents.on("did-start-navigation", onNavigation);
+      webContents.on("render-process-gone", onUnavailable);
+      webContents.once("destroyed", onUnavailable);
+      onFocus();
     }),
     // The IPC handler owns the activation-completion span.
     complete: Effect.fnUntraced(function* (response) {

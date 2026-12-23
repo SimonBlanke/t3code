@@ -325,6 +325,29 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it.each([true, false])(
+    "keeps hydrated drafts separate after opening or reloading a window (additional=%s)",
+    async (isAdditionalWindow) => {
+      testState.reset({
+        draftId: "draft-existing",
+        environmentId: "environment-ssh",
+        promotedTo: null,
+        threadId: "thread-existing",
+      });
+      vi.stubGlobal("window", { desktopBridge: { isAdditionalWindow } });
+      try {
+        const opened = await useNewThreadHandler()(
+          { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+          { envMode: "local" },
+        );
+        expect(opened?.draftId).toBe("draft-delayed");
+        expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");

@@ -291,8 +291,15 @@ export function createNewThreadHandler(router: AnyRouter) {
     if (storedDraftThreadRef && reusableStoredDraftThread === null) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
     }
+    // A project mapping loaded by another window may still be open in the original one.
+    const supportsMultipleWindows =
+      typeof window !== "undefined" && window.desktopBridge?.isAdditionalWindow !== undefined;
     const emptyStoredDraftThread =
-      reusableStoredDraftThread && !hasContent(reusableStoredDraftThread.draftId)
+      reusableStoredDraftThread &&
+      (!supportsMultipleWindows ||
+        (currentRouteTarget?.kind === "draft" &&
+          currentRouteTarget.draftId === reusableStoredDraftThread.draftId)) &&
+      !hasContent(reusableStoredDraftThread.draftId)
         ? reusableStoredDraftThread
         : null;
     const latestActiveDraftThread: DraftThreadState | null = currentRouteTarget

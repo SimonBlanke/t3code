@@ -9,9 +9,18 @@ vi.mock("electron", () => ({}));
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 
-it.effect("answers only the main window's top frame", () =>
+it.effect("answers only registered application windows’ top frames, regardless of focus", () =>
   Effect.gen(function* () {
     const mainFrame = {};
+    const otherFrame = {};
+    const registry = ElectronWindow.makeMainWindowRegistry();
+    const register = (id: number, frame: object) =>
+      registry.setMain({
+        webContents: { id, mainFrame: frame },
+        isDestroyed: () => false,
+      } as unknown as Electron.BrowserWindow);
+    yield* register(1, mainFrame);
+    yield* register(3, otherFrame);
     const invoke = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
     const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
     const ipc = yield* DesktopIpc.DesktopIpc.pipe(
@@ -21,15 +30,7 @@ it.effect("answers only the main window's top frame", () =>
           handle: (channel, listener) => void invoke.set(channel, listener),
           removeAllListeners: (channel) => void sync.delete(channel),
           on: (channel, listener) => void sync.set(channel, listener),
-        }).pipe(
-          Layer.provide(
-            Layer.mock(ElectronWindow.ElectronWindow, {
-              main: Effect.succeedSome({
-                webContents: { id: 1, mainFrame },
-              } as unknown as Electron.BrowserWindow),
-            }),
-          ),
-        ),
+        }).pipe(Layer.provide(Layer.mock(ElectronWindow.ElectronWindow, registry))),
       ),
     );
     yield* ipc.handle(
@@ -44,6 +45,7 @@ it.effect("answers only the main window's top frame", () =>
 
     const senders = {
       app: { sender: { id: 1 }, senderFrame: mainFrame },
+      other: { sender: { id: 3 }, senderFrame: otherFrame },
       appSubframe: { sender: { id: 1 }, senderFrame: {} },
       previewGuest: { sender: { id: 2 }, senderFrame: {} },
     };
@@ -60,6 +62,7 @@ it.effect("answers only the main window's top frame", () =>
     }
     assert.deepEqual(results, {
       app: ["secret", "secret"],
+      other: ["secret", "secret"],
       appSubframe: ["rejected", undefined],
       previewGuest: ["rejected", undefined],
     });

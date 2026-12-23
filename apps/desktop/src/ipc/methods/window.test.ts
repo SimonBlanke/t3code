@@ -34,6 +34,7 @@ import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
+  makeClaimThreadAlert,
   getLocalEnvironmentBootstraps,
   installRelayTelemetryEnabled,
   pickFolder,
@@ -284,8 +285,8 @@ describe("installRelayTelemetryEnabled", () => {
       };
       let discoveryFinished = false;
       const ask = () => {
-        const event = { returnValue: undefined as unknown };
-        listeners.get(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL)?.(event as never);
+        const event = { sender: { id: 1 }, returnValue: undefined as unknown };
+        listeners.get(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL)?.(event);
         return event.returnValue;
       };
       yield* installRelayTelemetryEnabled().pipe(
@@ -518,4 +519,13 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.include(editors, "vscode");
       assert.include(editors, "webstorm");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("lets just one eligible window announce each thread event", () =>
+  Effect.gen(function* () {
+    const claim = makeClaimThreadAlert();
+    assert.isTrue(yield* claim.handler("thread-1:request-1"));
+    assert.isFalse(yield* claim.handler("thread-1:request-1"));
+    assert.isTrue(yield* claim.handler("thread-1:request-2"));
+  }),
 );

@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -15,7 +15,7 @@ import {
 import {
   canWriteWorkspaceFile,
   checkUnchanged,
-  exportWorkspaceFile,
+  pickWorkspaceExport,
   pickWorkspaceFile,
   saveWorkspaceFile,
   workspaceSettings,
@@ -25,6 +25,7 @@ import {
 import type { WorkspaceProjects } from "./workspaceProjects";
 
 type Preview = Awaited<ReturnType<WorkspaceProjects["inspect"]>> & {
+  environmentId: EnvironmentId;
   file: WorkspaceFile;
   list: WorkspaceList;
 };
@@ -61,39 +62,66 @@ export function useWorkspaceFiles(
     });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore a user-selected file handle from IndexedDB for this server only
+  const channel = useRef<BroadcastChannel | null>(null);
+  const revision = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the file handle and imported paths in sync across windows
   useEffect(() => {
     if (!environmentId) return;
-    let cancelled = false;
-    void workspaceSettings(environmentId)
-      .then(async (value) => {
+    const updates = new BroadcastChannel("t3code:workspace-files");
+    channel.current = updates;
+    async function reload(id: EnvironmentId) {
+      const current = ++revision.current;
+      try {
+        const value = await workspaceSettings(id);
         const needsPermission = value.auto && !(await canWriteWorkspaceFile(value.auto));
-        if (cancelled) return;
-        setStored({ id: environmentId, settings: value });
+        if (current !== revision.current) return;
+        setStored({ id, settings: value });
         setPaused(!!needsPermission);
-        setPreview(null);
         if (needsPermission) pauseNotice();
-      })
-      .catch((cause) => {
-        if (!cancelled) loadError(cause);
-      });
+      } catch (cause) {
+        if (current === revision.current) loadError(cause);
+      }
+    }
+    updates.onmessage = ({ data }) => {
+      if (data === environmentId) void reload(environmentId);
+    };
+    void reload(environmentId);
     return () => {
-      cancelled = true;
+      revision.current++;
+      updates.close();
+      channel.current = null;
     };
   }, [environmentId]);
 
-  const preview = settings ? selected : null;
+  const preview = settings && selected?.environmentId === environmentId ? selected : null;
 
   const active = projects?.active ?? [];
   const pending = settings && projects ? missingPaths(settings.pending, projects.registered) : [];
   const auto = settings?.auto;
   const ready = !!settings && !!live && !busy;
-  function snapshot() {
-    return writeWorkspaceList({ roots, names: settings!.names, projects: [...active, ...pending] });
+  function snapshot(value: WorkspaceSettings) {
+    return writeWorkspaceList({
+      roots,
+      names: value.names,
+      projects: [...active, ...value.pending],
+    });
   }
-  async function remember(value: WorkspaceSettings) {
-    await workspaceSettings(environmentId!, value);
-    setStored({ id: environmentId!, settings: value });
+
+  // Read under the same lock as the write so a queued auto-save sees a disable or an import.
+  function update(action: (latest: WorkspaceSettings) => Promise<WorkspaceSettings | void>) {
+    const id = environmentId!;
+    return navigator.locks.request(`t3code:workspace-settings:${id}`, async () => {
+      const latest = await workspaceSettings(id);
+      const next = await action({
+        ...latest,
+        pending: missingPaths(latest.pending, projects!.registered),
+      });
+      if (!next) return;
+      await workspaceSettings(id, next);
+      revision.current++;
+      setStored({ id, settings: next });
+      channel.current?.postMessage(id);
+    });
   }
 
   async function run(action: () => Promise<void>) {
@@ -113,17 +141,20 @@ export function useWorkspaceFiles(
   const sync = useEffectEvent(async () => {
     if (!ready || preview || !settings) return;
     try {
-      const contents = auto && !paused ? snapshot() : null;
       if (
         pending.length === settings.pending.length &&
-        (contents === null || contents === auto?.contents)
+        (!auto || paused || snapshot({ ...settings, pending }) === auto.contents)
       )
         return;
       setBusy(true);
-      const next =
-        auto && contents !== null ? await saveWorkspaceFile(auto, contents) : settings.auto;
-      await remember({ ...settings, auto: next, pending });
-      if (next && next !== auto) setNotice(gt`Saved`);
+      await update(async (latest) => {
+        if (!latest.auto || paused) return latest;
+        const contents = snapshot(latest);
+        if (contents === latest.auto.contents) return latest;
+        const file = await saveWorkspaceFile(latest.auto, contents);
+        setNotice(gt`Saved`);
+        return { ...latest, auto: file };
+      });
     } catch (cause) {
       setPaused(true);
       report(cause);
@@ -150,21 +181,23 @@ export function useWorkspaceFiles(
       throw new Error(gt`Invalid workspace file.` + " " + String(cause), { cause });
     }
     const result = await projects!.inspect(list);
-    setPreview({ ...result, file, list });
+    setPreview({ ...result, file, list, environmentId: environmentId! });
   }
 
   async function apply(link: boolean) {
     if (!preview || !settings) return;
     const { file, list, available, unavailable } = preview;
     if (link && !(await canWriteWorkspaceFile(file, true))) throw new Error(gt`Access denied`);
-    await checkUnchanged(file);
     const added = uniquePaths([...roots, ...list.roots]);
-    const same = auto && (await auto.handle.isSameEntry(file.handle));
-    await remember({
-      auto: link || same ? file : settings.auto,
-      names: new Map([...settings.names, ...list.names]),
-      // Include in-flight creates until the server has published them to the sidebar.
-      pending: uniquePaths([...pending, ...available, ...unavailable]),
+    await update(async (latest) => {
+      await checkUnchanged(file);
+      const same = latest.auto && (await latest.auto.handle.isSameEntry(file.handle));
+      return {
+        auto: link || same ? file : latest.auto,
+        names: new Map([...latest.names, ...list.names]),
+        // Include in-flight creates until the server has published them to the sidebar.
+        pending: uniquePaths([...latest.pending, ...available, ...unavailable]),
+      };
     });
     if (link) setPaused(false);
     setRoots(added);
@@ -175,12 +208,15 @@ export function useWorkspaceFiles(
   }
 
   async function saveAs(link: boolean) {
-    const file = await exportWorkspaceFile(snapshot());
+    const file = await pickWorkspaceExport();
     if (!file) return;
-    if (link || (auto && (await auto.handle.isSameEntry(file.handle)))) {
-      await remember({ ...settings!, auto: file, pending });
-      setPaused(false);
-    }
+    await update(async (latest) => {
+      const saved = await saveWorkspaceFile(file, snapshot(latest));
+      if (link || (latest.auto && (await latest.auto.handle.isSameEntry(file.handle)))) {
+        setPaused(false);
+        return { ...latest, auto: saved };
+      }
+    });
     setNotice(file.label);
   }
 
@@ -309,7 +345,7 @@ export function useWorkspaceFiles(
                 disabled={!ready}
                 onClick={() =>
                   void run(async () => {
-                    await remember({ ...settings!, auto: null });
+                    await update(async (latest) => ({ ...latest, auto: null }));
                     setPaused(false);
                   })
                 }

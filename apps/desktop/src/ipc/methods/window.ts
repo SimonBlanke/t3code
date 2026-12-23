@@ -630,6 +630,32 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export function makeClaimThreadAlert() {
+  // Renderers see the same server events at different times. Only retain recent event IDs.
+  const seen = new Set<string>();
+  return DesktopIpc.makeIpcMethod({
+    channel: IpcChannels.CLAIM_THREAD_ALERT_CHANNEL,
+    payload: Schema.String,
+    result: Schema.Boolean,
+    handler: (key) =>
+      Effect.sync(() => {
+        if (seen.has(key)) return false;
+        seen.add(key);
+        if (seen.size > 256) seen.delete(seen.values().next().value!);
+        return true;
+      }),
+  });
+}
+
+export const newWindow = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.NEW_WINDOW_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.newWindow")(function* () {
+    yield* (yield* DesktopWindow.DesktopWindow).createMain;
+  }),
+});
+
 export const revealWindow = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.REVEAL_WINDOW_CHANNEL,
   payload: Schema.Undefined,

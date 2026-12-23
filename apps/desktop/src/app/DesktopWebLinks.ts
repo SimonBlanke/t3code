@@ -27,49 +27,44 @@ const make = Effect.gen(function* () {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const pending: Array<string> = [];
-  let listening: Electron.WebContents | null = null;
-  let detachListening: (() => void) | null = null;
+  const listeners = new Map<Electron.WebContents, () => void>();
   let rendererHasListened = false;
 
-  const stopListening = () => {
-    detachListening?.();
-    detachListening = null;
-    listening = null;
-  };
-
   const flush = Effect.gen(function* () {
-    if (listening === null || pending.length === 0) return;
-    const window = yield* electronWindow.currentMainOrFirst;
-    if (Option.isNone(window) || window.value.webContents !== listening) return;
-    if (listening.isDestroyed()) {
-      stopListening();
-      return;
-    }
+    if (pending.length === 0) return;
+    const window = yield* electronWindow.main;
+    if (Option.isNone(window)) return;
+    const listening = window.value.webContents;
+    if (!listeners.has(listening) || listening.isDestroyed()) return;
     for (const url of pending.splice(0)) listening.send(WEB_LINK_OPEN_CHANNEL, url);
     yield* desktopWindow.activate.pipe(Effect.ignore);
   });
 
-  const startListening = Effect.gen(function* () {
-    const window = yield* electronWindow.currentMainOrFirst;
+  const setListening = Effect.fnUntraced(function* (ready: boolean) {
+    const window = yield* electronWindow.main;
     if (Option.isNone(window) || window.value.webContents.isDestroyed()) return;
     const webContents = window.value.webContents;
-    if (listening === webContents) return;
-    stopListening();
-    listening = webContents;
+    if (!ready) {
+      listeners.get(webContents)?.();
+      return;
+    }
+    if (listeners.has(webContents)) return;
     rendererHasListened = true;
     const onNavigation = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
       if (event.isMainFrame && !event.isSameDocument) stopListening();
     };
-    webContents.on("did-start-navigation", onNavigation);
-    webContents.on("render-process-gone", stopListening);
-    webContents.once("destroyed", stopListening);
-    detachListening = () => {
+    const stopListening = () => {
+      listeners.delete(webContents);
       webContents.removeListener("did-start-navigation", onNavigation);
       webContents.removeListener("render-process-gone", stopListening);
       webContents.removeListener("destroyed", stopListening);
     };
+    listeners.set(webContents, stopListening);
+    webContents.on("did-start-navigation", onNavigation);
+    webContents.on("render-process-gone", stopListening);
+    webContents.once("destroyed", stopListening);
   });
 
   return DesktopWebLinks.of({
@@ -81,7 +76,7 @@ const make = Effect.gen(function* () {
       yield* desktopWindow.activate.pipe(Effect.ignore);
     }),
     setRendererReady: Effect.fn("DesktopWebLinks.setRendererReady")(function (ready) {
-      return ready ? startListening : Effect.sync(stopListening);
+      return setListening(ready);
     }, Effect.andThen(flush)),
   });
 });

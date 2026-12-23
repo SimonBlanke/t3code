@@ -1,4 +1,5 @@
 import {
+  CopyPlusIcon,
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
@@ -15,6 +16,8 @@ import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
+import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
@@ -63,6 +66,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
 }: PanelLayoutControlsProps) {
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
+  const openWindow = window.desktopBridge?.newWindow;
+  const label = gt`New window`;
   const closeFromPanelByPointer = useRef(false);
   const threadPanelToggle = (
     <Toggle
@@ -167,6 +172,31 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
+      {showRightPanelControl && openWindow && (
+        <SharedTooltipTrigger
+          label={label}
+          side="bottom"
+          render={
+            <Button
+              className="[-webkit-app-region:no-drag]"
+              aria-label={label}
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => {
+                void openWindow().catch((error: unknown) => {
+                  toastManager.add({
+                    type: "error",
+                    title: gt`Could not open a new window`,
+                    description: String(error),
+                  });
+                });
+              }}
+            >
+              <CopyPlusIcon className="size-4" />
+            </Button>
+          }
+        />
+      )}
     </div>
   );
 });
@@ -234,6 +264,7 @@ export function WorkspaceTitlebarControls(props: {
   readonly children: ReactNode;
 }) {
   const { rightPanelOpen, maximized } = props;
+
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const previous = useRef({ rightPanelOpen, maximized });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the toggle's slide before the commit that swapped it in paints; the animation is cancelled on change or unmount.

@@ -164,6 +164,31 @@ describe("uiStateStore persistence", () => {
     });
   });
 
+  it("starts additional windows unfiltered and keeps their selection local", async () => {
+    const tab = Object.assign(new EventTarget(), {
+      localStorage: localStorageStub,
+      desktopBridge: { isAdditionalWindow: true },
+    });
+    vi.stubGlobal("window", tab);
+    persistState(
+      makeUiState({
+        sidebarProjectScopeKeys: ["primary"],
+        sidebarExcludedEnvironmentIds: [EnvironmentId.make("studio")],
+      }),
+    );
+    vi.resetModules();
+    const { useUiStateStore } = await import("./uiStateStore");
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+    expect(useUiStateStore.getState().sidebarExcludedEnvironmentIds).toEqual([]);
+    useUiStateStore.getState().setSidebarProjectScopeKeys(["second"]);
+    tab.dispatchEvent(new Event("beforeunload"));
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual(["second"]);
+    expect(JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY)!)).toMatchObject({
+      sidebarProjectScopeKeys: ["primary"],
+      sidebarExcludedEnvironmentIds: ["studio"],
+    });
+  });
+
   it("persists raw UI preferences including thread visit markers", () => {
     const state = makeUiState({
       sidebarExcludedEnvironmentIds: [EnvironmentId.make("studio")],

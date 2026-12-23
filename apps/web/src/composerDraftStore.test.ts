@@ -669,6 +669,30 @@ describe("composerDraftStore context persistence", () => {
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
 
+    it.each(["before", "after"])(
+      "keeps a prompt typed %s a second window saves its new draft",
+      async (order) => {
+        const project = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("shared"));
+        const first = DraftId.make("draft-first");
+        const second = DraftId.make("draft-second");
+        const { uploader, editor } = await openTabs((tab) =>
+          tab.setProjectDraftThreadId(project, first, { threadId: ThreadId.make("first") }),
+        );
+        const saveFirst = async () => {
+          uploader.setPrompt(first, "unfinished work");
+          await vi.advanceTimersByTimeAsync(300);
+        };
+        if (order === "before") await saveFirst();
+        editor.setProjectDraftThreadId(project, second, { threadId: ThreadId.make("second") });
+        await vi.advanceTimersByTimeAsync(300);
+        if (order === "after") await saveFirst();
+        const restored = (await openStore()).getState();
+        expect(restored.getDraftSession(first)?.threadId).toBe("first");
+        expect(restored.getComposerDraft(first)?.prompt).toBe("unfinished work");
+        expect(restored.getDraftSession(second)?.threadId).toBe("second");
+      },
+    );
+
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");

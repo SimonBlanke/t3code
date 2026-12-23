@@ -99,7 +99,9 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
 
 const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
   Layer.succeed(DesktopWindow.DesktopWindow, {
-    createMain: Effect.die("unexpected createMain"),
+    createMain: Deferred.succeed(selectedAction, "new-window").pipe(
+      Effect.as({} as Electron.BrowserWindow),
+    ),
     ensureMain: Effect.die("unexpected ensureMain"),
     revealOrCreateMain: Effect.die("unexpected revealOrCreateMain"),
     activate: Effect.void,
@@ -334,6 +336,21 @@ describe("DesktopApplicationMenu", () => {
 
       zoomIn.click({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
       assert.equal(yield* Deferred.await(selectedAction), "zoom-in");
+    }),
+  );
+
+  it.effect("opens another app window through the File menu and its shortcut", () =>
+    Effect.gen(function* () {
+      const action = yield* Deferred.make<string>();
+      const menu = yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+      yield* configureMenu(action, menu, { platform: "linux" });
+      const file = (yield* Deferred.await(menu)).find((item) => item.label === "File");
+      if (!Array.isArray(file?.submenu)) throw new Error("Missing File menu");
+      const item = file.submenu.find((entry) => entry.label === "New Window");
+      assert.equal(item?.accelerator, "CmdOrCtrl+Alt+Shift+N");
+      if (!item?.click) throw new Error("Missing New Window action");
+      item.click({} as Electron.MenuItem, undefined, {} as KeyboardEvent);
+      assert.equal(yield* Deferred.await(action), "new-window");
     }),
   );
 

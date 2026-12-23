@@ -151,6 +151,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
   },
+  isAdditionalWindow: process.argv.includes("--t3-additional-window"),
+  claimThreadAlert: (key) => ipcRenderer.invoke(IpcChannels.CLAIM_THREAD_ALERT_CHANNEL, key),
+  newWindow: () => ipcRenderer.invoke(IpcChannels.NEW_WINDOW_CHANNEL),
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),

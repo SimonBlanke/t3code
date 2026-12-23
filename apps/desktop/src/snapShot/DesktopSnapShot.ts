@@ -41,6 +41,7 @@ import * as Electron from "electron";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import { startGlobalShiftShortcutProcess } from "./GlobalShiftShortcutProcess.ts";
 import { startMacModifierPairShortcutProcess } from "./MacModifierPairShortcutProcess.ts";
@@ -766,6 +767,8 @@ export const make = Effect.gen(function* () {
   const permissions = yield* MacPermissions.MacPermissions;
   const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  const windows = yield* ElectronWindow.ElectronWindow;
+  const captureOwners = new Map<string, Electron.BrowserWindow>();
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
@@ -881,8 +884,25 @@ export const make = Effect.gen(function* () {
     stopShiftShortcut = undefined;
   };
 
-  const emit = (event: DesktopSnapShotEvent) =>
-    desktopWindow.dispatchSnapShotEvent(event).pipe(Effect.ignoreCause);
+  // A capture can finish after focus moves to another chat or a second window loads.
+  function forCapture(id: string, effect: Effect.Effect<void>) {
+    return Effect.suspend(() => {
+      const owner = captureOwners.get(id);
+      if (!owner) return effect;
+      if (owner.isDestroyed()) return Effect.void;
+      return effect.pipe(Effect.provideService(ElectronWindow.IpcSenderId, owner.webContents.id));
+    });
+  }
+  const emit = Effect.fn("desktop.snapShot.emit")(function* (event: DesktopSnapShotEvent) {
+    const dispatch = desktopWindow.dispatchSnapShotEvent(event).pipe(Effect.ignoreCause);
+    if (!("id" in event) || !event.id) return yield* dispatch;
+    if (event.type === "requested") {
+      const owner = yield* windows.main;
+      if (Option.isSome(owner)) captureOwners.set(event.id, owner.value);
+    }
+    yield* forCapture(event.id, dispatch);
+    if (event.type === "failed") captureOwners.delete(event.id);
+  });
   const setFailure = (message: string, captureId?: string) =>
     Ref.update(stateRef, (state) => ({ ...state, message })).pipe(
       Effect.andThen(
@@ -947,7 +967,7 @@ export const make = Effect.gen(function* () {
             hyprlandCapturePaths,
             accessibilityProcessPool,
             regionSnapShotPool,
-            prepareReveal: () => runPromise(desktopWindow.prepareCaptureReveal),
+            prepareReveal: () => runPromise(forCapture(id, desktopWindow.prepareCaptureReveal)),
             onLinuxFeedback: (feedback) => {
               linuxFeedback = { id, feedback };
             },
@@ -964,7 +984,7 @@ export const make = Effect.gen(function* () {
       if (snapshot.animationStarted) {
         yield* emit({ type: "started", id: id as DesktopSnapShotId });
       } else {
-        yield* desktopWindow.activate.pipe(Effect.ignoreCause);
+        yield* forCapture(id, desktopWindow.activate.pipe(Effect.ignoreCause));
       }
       return { id, capturedAt, ...snapshot };
     }).pipe(Effect.mapError((cause) => captureFailure(cause, id)));
@@ -1752,6 +1772,17 @@ export const make = Effect.gen(function* () {
           .filter((capture) => capture !== undefined)
           .sort((left, right) => left.source.capturedAt.localeCompare(right.source.capturedAt)),
       ),
+      Effect.flatMap((captures) =>
+        Effect.map(windows.main, (current) => {
+          if (Option.isNone(current)) return captures;
+          return captures.filter(({ id }) => {
+            const owner = captureOwners.get(id);
+            if (owner && !owner.isDestroyed()) return owner === current.value;
+            captureOwners.set(id, current.value);
+            return true;
+          });
+        }),
+      ),
       Effect.mapError((cause) => new DesktopSnapShotError({ operation: "list-pending", cause })),
     ),
     read: Effect.fn("DesktopSnapShot.read")(
@@ -1805,6 +1836,11 @@ export const make = Effect.gen(function* () {
             ],
             { concurrency: "unbounded", discard: true },
           ),
+        ),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            captureOwners.delete(id);
+          }),
         ),
         Effect.mapError(
           (cause) => new DesktopSnapShotError({ operation: "acknowledge", captureId: id, cause }),

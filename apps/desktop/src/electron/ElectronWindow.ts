@@ -9,7 +9,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
@@ -107,6 +106,38 @@ export class ElectronWindowOperationError extends Schema.TaggedError<ElectronWin
   }
 }
 
+// A background renderer can issue IPC while a different window has keyboard focus.
+export class IpcSenderId extends Context.Reference<number | undefined>(
+  "@t3tools/desktop/IpcSenderId",
+  { defaultValue: () => undefined },
+) {}
+
+export function makeMainWindowRegistry() {
+  const windows = new Set<Electron.BrowserWindow>();
+  return {
+    main: Effect.gen(function* () {
+      const sender = yield* IpcSenderId;
+      let active: Electron.BrowserWindow | undefined;
+      for (const window of windows) {
+        if (window.isDestroyed()) continue;
+        if (sender === undefined || window.webContents.id === sender) active = window;
+      }
+      return Option.fromUndefinedOr(active);
+    }),
+    setMain: (window: Electron.BrowserWindow) =>
+      Effect.sync(() => {
+        if (window.isDestroyed()) return;
+        windows.delete(window);
+        windows.add(window);
+      }),
+    clearMain: (window: Option.Option<Electron.BrowserWindow>) =>
+      Effect.sync(() => {
+        if (Option.isSome(window)) windows.delete(window.value);
+        else windows.clear();
+      }),
+  };
+}
+
 export class ElectronWindow extends Context.Service<
   ElectronWindow,
   {
@@ -146,7 +177,7 @@ export const make = Effect.gen(function* () {
   };
   const captureRevealWindows = new Set<number>();
   yield* Effect.addFinalizer(() => Effect.sync(() => windowsForegroundFocus?.close()));
-  const mainWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+  const registry = makeMainWindowRegistry();
   const auxiliaryWindows = new WeakSet<Electron.BrowserWindow>();
   const titleBarOverlayWindows = new WeakSet<Electron.BrowserWindow>();
 
@@ -175,16 +206,8 @@ export const make = Effect.gen(function* () {
         }),
     }).pipe(Effect.orDie);
 
-  const liveMain = Effect.gen(function* () {
-    const main = yield* Ref.get(mainWindowRef);
-    if (Option.isNone(main) || (yield* isWindowDestroyed(main.value))) {
-      return Option.none<Electron.BrowserWindow>();
-    }
-    return main;
-  });
-
   const currentMainOrFirst = Effect.gen(function* () {
-    const main = yield* liveMain;
+    const main = yield* registry.main;
     if (Option.isSome(main)) {
       return main;
     }
@@ -210,6 +233,17 @@ export const make = Effect.gen(function* () {
           cause,
         }),
     }).pipe(Effect.orDie);
+    if ((yield* IpcSenderId) !== undefined) {
+      const sender = yield* registry.main;
+      if (
+        Option.isSome(sender) &&
+        Option.isSome(focused) &&
+        !(yield* isWindowDestroyed(focused.value)) &&
+        focused.value.webContents.opener === sender.value.webContents.mainFrame
+      )
+        return focused;
+      return sender;
+    }
     if (Option.isSome(focused) && !(yield* isWindowDestroyed(focused.value))) {
       return focused;
     }
@@ -253,23 +287,9 @@ export const make = Effect.gen(function* () {
         catch: (cause) => new ElectronWindowCreateError({ options: diagnosticOptions, cause }),
       });
     }),
-    main: liveMain,
+    ...registry,
     currentMainOrFirst,
     focusedMainOrFirst,
-    setMain: Effect.fn("ElectronWindow.setMain")(function (window) {
-      return Ref.set(mainWindowRef, Option.some(window));
-    }),
-    clearMain: Effect.fn("ElectronWindow.clearMain")(function (window) {
-      return Ref.update(mainWindowRef, (current) => {
-        if (Option.isNone(current)) {
-          return current;
-        }
-        if (Option.isSome(window) && current.value !== window.value) {
-          return current;
-        }
-        return Option.none();
-      });
-    }),
     prepareReveal: Effect.fn("ElectronWindow.prepareReveal")(function (window) {
       return Effect.promise(async () => {
         if (platform !== "win32" || window.isDestroyed()) {

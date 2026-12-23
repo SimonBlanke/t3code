@@ -426,6 +426,7 @@ vi.mock("electron", () => {
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopSnapShot from "./DesktopSnapShot.ts";
 import * as SnapShotAccessibility from "./SnapShotAccessibility.ts";
@@ -485,6 +486,7 @@ const layerTest = (
   MacPermissions.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
+        Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedNone }),
         Layer.succeed(
           DesktopEnvironment.DesktopEnvironment,
           DesktopEnvironment.DesktopEnvironment.of({
@@ -571,6 +573,13 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
   const images = new Map<string, Uint8Array>();
   const metadata = new Map<string, string>();
   const readyIds: string[] = [];
+  const readyWindows: Array<number | undefined> = [];
+  const windows = ElectronWindow.makeMainWindowRegistry();
+  const focus = (id: number) =>
+    windows.setMain({
+      webContents: { id },
+      isDestroyed: () => false,
+    } as unknown as Electron.BrowserWindow);
   const requestedIds: string[] = [];
   const bounds = { x: 10, y: 20, width: 800, height: 600 };
   const takeSnapshot = async () => {
@@ -671,6 +680,7 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
       SecureRandom.SecureRandom,
       SecureRandom.make((size) => new Uint8Array(size).fill(++randomByte)),
     ),
+    Layer.mock(ElectronWindow.ElectronWindow, windows),
     Layer.succeed(
       DesktopWindow.DesktopWindow,
       DesktopWindow.DesktopWindow.of({
@@ -689,7 +699,8 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
             case "started":
               return handoff;
             case "ready":
-              return Effect.sync(() => {
+              return Effect.gen(function* () {
+                readyWindows.push(yield* ElectronWindow.IpcSenderId);
                 readyIds.push(event.id);
               });
             default:
@@ -704,6 +715,8 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
     second: second!,
     state,
     readyIds,
+    readyWindows,
+    focus,
     requestedIds,
     layer,
     settings: {
@@ -819,6 +832,7 @@ it.effect.each([
       Effect.gen(function* () {
         const service = yield* DesktopSnapShot.make;
         yield* service.configure(fixture.settings);
+        yield* fixture.focus(1);
         const first = yield* Effect.promise(fixture.trigger).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
@@ -831,6 +845,7 @@ it.effect.each([
 
         yield* TestClock.adjust("200 millis");
         fixture.second.pixels.resolve();
+        yield* fixture.focus(2);
         const second = yield* Effect.promise(fixture.trigger).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
@@ -851,6 +866,7 @@ it.effect.each([
         assert.lengthOf(fixture.readyIds, 2);
         assert.equal(new Set(fixture.readyIds).size, 2);
         assert.deepEqual(fixture.readyIds, fixture.requestedIds.toReversed());
+        assert.deepEqual(fixture.readyWindows, [2, 1]);
         const newer = yield* service.read(fixture.readyIds[0]!);
         const older = yield* service.read(fixture.readyIds[1]!);
         assert.equal(newer.source.windowTitle, fixture.second.title);

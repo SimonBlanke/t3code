@@ -7,7 +7,7 @@ import {
 
 const packagedPolicy: MainWindowRequestHeaderPolicy = {
   desktopOrigin: "t3code://app",
-  mainWebContentsId: 42,
+  mainWebContentsIds: new Set([42, 44]),
   clerkFrontendApiHostname: "clerk.t3.codes",
   isDevelopment: false,
 };
@@ -41,7 +41,7 @@ describe("RemoteRequestHeaders", () => {
   it("strips lowercase origin headers and allows null frames (WebSocket upgrades and workers)", () => {
     const headers = stripDesktopOriginHeaders(packagedPolicy, {
       url: "wss://remote.example.com/ws",
-      webContentsId: 42,
+      webContentsId: 44,
       frame: null,
       requestHeaders: {
         origin: "t3code://app",
