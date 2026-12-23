@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -167,6 +167,7 @@ describe("uiStateStore persistence", () => {
   it("starts additional windows unfiltered and keeps their selection local", async () => {
     const tab = Object.assign(new EventTarget(), {
       localStorage: localStorageStub,
+      sessionStorage: createLocalStorageStub(),
       desktopBridge: { isAdditionalWindow: true },
     });
     vi.stubGlobal("window", tab);
@@ -182,11 +183,38 @@ describe("uiStateStore persistence", () => {
     expect(useUiStateStore.getState().sidebarExcludedEnvironmentIds).toEqual([]);
     useUiStateStore.getState().setSidebarProjectScopeKeys(["second"]);
     tab.dispatchEvent(new Event("beforeunload"));
-    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual(["second"]);
+    vi.resetModules();
+    const reloaded = (await import("./uiStateStore")).useUiStateStore;
+    expect(reloaded.getState().sidebarProjectScopeKeys).toEqual(["second"]);
+    expect(reloaded.getState().sidebarExcludedEnvironmentIds).toEqual([]);
     expect(JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY)!)).toMatchObject({
       sidebarProjectScopeKeys: ["primary"],
       sidebarExcludedEnvironmentIds: ["studio"],
     });
+  });
+
+  it("restores each tab's own project filter after a reload", async () => {
+    const openTab = () =>
+      Object.assign(new EventTarget(), {
+        localStorage: localStorageStub,
+        sessionStorage: createLocalStorageStub(),
+      });
+    const load = async (tab: ReturnType<typeof openTab>) => {
+      vi.stubGlobal("window", tab);
+      vi.stubGlobal("sessionStorage", tab.sessionStorage);
+      vi.resetModules();
+      return (await import("./uiStateStore")).useUiStateStore;
+    };
+    const tabA = openTab();
+    const tabB = openTab();
+
+    (await load(tabA)).getState().setSidebarProjectScopeKeys(["project-a"]);
+    tabA.dispatchEvent(new Event("beforeunload"));
+    (await load(tabB)).getState().setSidebarProjectScopeKeys(["project-b"]);
+    tabB.dispatchEvent(new Event("beforeunload"));
+
+    expect((await load(tabB)).getState().sidebarProjectScopeKeys).toEqual(["project-b"]);
+    expect((await load(tabA)).getState().sidebarProjectScopeKeys).toEqual(["project-a"]);
   });
 
   it("persists raw UI preferences including thread visit markers", () => {
