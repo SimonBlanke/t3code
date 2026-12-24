@@ -8,7 +8,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type { PrepareDiscussionInput } from "@t3tools/contracts/discussion";
+import { PrepareDiscussionInput } from "@t3tools/contracts/discussion";
 import type {
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadShell,
@@ -24,6 +24,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import {
@@ -45,6 +46,7 @@ import * as DiscussionContext from "./DiscussionContext.ts";
 import { readDiscussionHistory } from "./discussionHistory.ts";
 import { discussionPrompt } from "./discussionPrompt.ts";
 
+const decodePreparation = Schema.decodeEffect(PrepareDiscussionInput);
 const environmentId = EnvironmentId.make("local");
 const threadId = ThreadId.make("scratch");
 const now = DateTime.makeUnsafe("2026-03-01T00:00:00Z");
@@ -132,6 +134,7 @@ const layer = (
   >,
   enabled = true,
   models = snapshot.models,
+  rows = history,
 ) => {
   const instance: ProviderInstance = {
     instanceId,
@@ -165,14 +168,16 @@ const layer = (
     DiscussionContext.make(
       environmentId,
       {
+        homeDirectory: "/home/user",
+        projectRoot: () => Effect.succeed("/work/project"),
         getThreadShell: () => Effect.succeed(shell),
         throughRun: () => Effect.succeed({ runs: [sourceRun], turnItems: [] }),
         getTimelinePage: (_id, { view, beforePosition }) => {
           expect(view).toBe("messages");
           const initial = beforePosition === undefined;
           return Effect.succeed({
-            items: initial ? history.slice(0, 1) : history,
-            totalItems: history.length,
+            items: initial ? rows.slice(0, 1) : rows,
+            totalItems: rows.length,
             hasMore: initial,
             hasEarlier: false,
           });
@@ -236,6 +241,84 @@ it.effect("rejects foreign, fabricated and stale selections before using a provi
       expect(error.reason).toBe("source");
     }
   }).pipe(Effect.provide(layer(() => Effect.die("unexpected summary")))),
+);
+it.effect("verifies the entire displayed passage before shortening history", () => {
+  const code = "const value = 2;\n\n\n  console.log(value);";
+  const paragraph = "Änderungen an der Architektur. ".repeat(2800);
+  const markdown = [
+    "## 2. Komponenten",
+    "1. Erste Idee\n2. Zweite Idee",
+    "Prüfe [src/alpha.ts](/work/project/src/alpha.ts:42) und `/work/project/lib/bar.ts`.",
+    "```ts\n" + code + "\n```",
+    paragraph + "Ende.",
+  ].join("\n\n");
+  const text = [
+    "2. Komponenten",
+    "Erste Idee\nZweite Idee",
+    "Prüfe alpha.ts · L42 und bar.ts.",
+    code,
+    paragraph + "Ende.",
+  ].join("\n\n");
+  const rows = [question("first", "Welche Änderungen?"), { ...reply, text: markdown }].map(row);
+  return Effect.gen(function* () {
+    const service = yield* DiscussionContext.DiscussionContext;
+    for (const mode of ["deep-dive", "alternatives", "second-opinion"] as const) {
+      const request = yield* decodePreparation({
+        mode,
+        citation: { ...input.citation, text, start: 0, end: text.length },
+      });
+      expect((yield* service.prepare(request)).context).toBe("Scope");
+    }
+    const forged = { ...input.citation, text: text.replace("= 2", "< 2") };
+    const failure = yield* Effect.flip(service.prepare({ ...input, citation: forged }));
+    expect(failure.sourceIssue).toBe("mismatch");
+    expect(failure.message).toMatch(/match/i);
+  }).pipe(
+    Effect.provide(
+      layer(
+        ({ prompt }) => {
+          expect(prompt).toContain(JSON.stringify(text));
+          return Effect.succeed({ context: "Scope" });
+        },
+        true,
+        snapshot.models,
+        rows,
+      ),
+    ),
+  );
+});
+it.effect(
+  "distinguishes unfinished, interrupted and missing replies before requesting a summary",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* DiscussionContext.DiscussionContext;
+      const unfinished = yield* Effect.flip(service.prepare(input));
+      const interrupted = yield* Effect.flip(
+        service.prepare({
+          ...input,
+          citation: { ...input.citation, messageId: MessageId.make("stopped") },
+        }),
+      );
+      const missing = yield* Effect.flip(
+        service.prepare({
+          ...input,
+          citation: { ...input.citation, messageId: MessageId.make("unknown") },
+        }),
+      );
+      expect(unfinished.sourceIssue).toBe("unfinished");
+      expect(interrupted.sourceIssue).toBe("interrupted");
+      expect(missing.sourceIssue).toBe("missing");
+      expect(unfinished.message).toMatch(/finish/i);
+      expect(interrupted.message).toMatch(/ended/i);
+      expect(missing.message).toMatch(/find|found/i);
+    }).pipe(
+      Effect.provide(
+        layer(() => Effect.die("unexpected summary"), true, snapshot.models, [
+          row({ ...reply, streaming: true }, 0),
+          row({ ...reply, messageId: MessageId.make("stopped"), status: "interrupted" }, 1),
+        ]),
+      ),
+    ),
 );
 it.effect("never sends history to a disabled provider", () =>
   Effect.gen(function* () {
@@ -426,14 +509,16 @@ it.effect(
       expect((yield* read("old"))?.prompt).not.toContain("question-clear");
     }),
 );
-it("accepts a selection across list items without their Markdown numbers", () => {
+it("keeps the displayed list text in the selection even when the history includes Markdown numbers", () => {
   const marked = {
     ...input,
     mode: "deep-dive" as const,
     citation: { ...input.citation, text: "Erster Punkt.\nZweiter Punkt." },
   };
   const rows = [row({ ...reply, text: "1. Erster Punkt.\n2. Zweiter Punkt." }, 0)];
-  expect(discussionPrompt(marked, rows, false)?.prompt).toContain("Zweiter Punkt.");
+  expect(discussionPrompt(marked, rows, false)?.prompt).toContain(
+    JSON.stringify(marked.citation.text),
+  );
 });
 
 it("uses the selection only to focus the neutral task and strips other quoted suggestions", () => {

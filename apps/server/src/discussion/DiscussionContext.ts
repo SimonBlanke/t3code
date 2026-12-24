@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   DISCUSSION_CONTEXT_LIMIT,
   PrepareDiscussionError,
@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts/discussion";
 import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -17,6 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -34,7 +36,12 @@ export class DiscussionContext extends Context.Service<
 
 export const make = Effect.fn("DiscussionContext.make")(function* (
   environmentId: EnvironmentId,
-  threads: HistoryReader,
+  threads: HistoryReader & {
+    readonly homeDirectory: string;
+    readonly projectRoot: (
+      id: ProjectId,
+    ) => Effect.Effect<string | undefined, PrepareDiscussionError>;
+  },
   instances: Pick<
     ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
     "getInstance" | "listInstances"
@@ -61,7 +68,16 @@ export const make = Effect.fn("DiscussionContext.make")(function* (
         return yield* new PrepareDiscussionError({ reason: "source" });
       }
 
-      const summary = yield* readDiscussionHistory(threads, input);
+      const summary = yield* readDiscussionHistory(
+        threads,
+        input,
+        Effect.gen(function* () {
+          return {
+            cwd: shell.worktreePath ?? (yield* threads.projectRoot(shell.projectId)),
+            homeDirectory: threads.homeDirectory,
+          };
+        }),
+      );
       if (!summary) return yield* new PrepareDiscussionError({ reason: "source" });
       return { ...summary, shell };
     },
@@ -167,9 +183,19 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const environment = yield* ServerEnvironment.ServerEnvironment;
     const threads = yield* ThreadManagementService.ThreadManagementService;
+    const projects = yield* ProjectService.ProjectService;
     return yield* make(
       yield* environment.getEnvironmentId,
       {
+        homeDirectory: yield* HostProcess.HomeDirectory,
+        projectRoot: (id) =>
+          projects.getById(id).pipe(
+            Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+            Effect.tapError((cause) =>
+              Effect.logWarning("Cannot read discussion project path", { error: cause._tag }),
+            ),
+            Effect.mapError(() => new PrepareDiscussionError({ reason: "history" })),
+          ),
         getThreadShell: threads.getThreadShell,
         getTimelinePage: threads.getTimelinePage,
         throughRun: Effect.fn("DiscussionContext.throughRun")(function* (threadId, throughRunId) {

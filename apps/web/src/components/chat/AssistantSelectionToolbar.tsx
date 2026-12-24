@@ -61,6 +61,7 @@ export function AssistantSelectionToolbar({
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
+    discussionText: string;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
       "bounds" | "selection" | "anchorLeft" | "release"
@@ -204,6 +205,7 @@ export function AssistantSelectionToolbar({
         return;
       }
       setSelection({
+        discussionText: captured.discussionText,
         sourceAnchor: { source: captured.source, range: captured.range, viewport },
         citation: {
           version: 1,
@@ -336,9 +338,11 @@ export function AssistantSelectionToolbar({
       {onAskInSideChat && !selection.sourceAnchor.source.closest("[data-sent-message]") ? (
         <DiscussionActions
           citation={selection.citation}
-          disabled={tooLong}
           onSelect={(mode) => {
-            void discussion.open({ mode, citation: selection.citation });
+            void discussion.open({
+              mode,
+              citation: { ...selection.citation, text: selection.discussionText },
+            });
             view.getSelection()?.removeAllRanges();
             dismiss();
           }}

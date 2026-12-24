@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { CommandId, MessageId, ThreadId } from "./baseSchemas.ts";
-import { AssistantCitation, ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "./assistantCitations.ts";
+import { AssistantCitation } from "./assistantCitations.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
 export const DiscussionMode = Schema.Literals(["deep-dive", "alternatives", "second-opinion"]);
@@ -8,7 +8,10 @@ export type DiscussionMode = typeof DiscussionMode.Type;
 
 export const PrepareDiscussionInput = Schema.Struct({
   mode: DiscussionMode,
-  citation: AssistantCitation,
+  // Discussions send the passage as text, never as a size-limited t3-citation URL.
+  citation: AssistantCitation.mapFields((fields) => ({ ...fields, text: Schema.NonEmptyString }), {
+    unsafePreserveChecks: true,
+  }),
 });
 export type PrepareDiscussionInput = typeof PrepareDiscussionInput.Type;
 
@@ -68,7 +71,7 @@ export const PrepareDiscussionResult = Schema.Struct({
 export type PrepareDiscussionResult = typeof PrepareDiscussionResult.Type;
 
 const messages = {
-  source: "Select text from a finished assistant reply in this thread.",
+  source: "This reply is unavailable for discussion in the current thread.",
   history: "Could not read the conversation for this selection.",
   provider: "Enable and sign in to Claude Code with Sonnet in this environment and project.",
   effort: "Claude Sonnet cannot use medium effort. Check the model and maxEffortLevel settings.",
@@ -79,6 +82,13 @@ const messages = {
   timeout: "The context agent timed out. Try preparing the discussion again.",
   disclosure:
     "The neutral brief repeated the selection. Prepare it again before asking for an independent opinion.",
+} as const;
+
+const sourceMessages = {
+  missing: "Could not find the selected assistant reply in this thread. Select it again.",
+  unfinished: "This reply has not finished. Wait for it to finish before starting a discussion.",
+  interrupted: "This reply ended before completion. Select a completed reply.",
+  mismatch: "The selected text no longer matches the saved reply. Select the passage again.",
 } as const;
 
 export class PrepareDiscussionError extends Schema.TaggedError<PrepareDiscussionError>()(
@@ -95,9 +105,13 @@ export class PrepareDiscussionError extends Schema.TaggedError<PrepareDiscussion
       "timeout",
       "disclosure",
     ]),
+    sourceIssue: Schema.optionalKey(
+      Schema.Literals(["missing", "unfinished", "interrupted", "mismatch"]),
+    ),
   },
 ) {
   override get message(): string {
+    if (this.reason === "source" && this.sourceIssue) return sourceMessages[this.sourceIssue];
     return messages[this.reason];
   }
 }
@@ -110,13 +124,8 @@ export const DiscussionRequest = Schema.Union([
     commandId: CommandId,
     messageId: MessageId,
     modelSelection: ModelSelection,
-    text: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(80_000)),
-    passage: Schema.optionalKey(
-      Schema.String.check(
-        Schema.isNonEmpty(),
-        Schema.isMaxLength(ASSISTANT_CITATION_MAX_TEXT_LENGTH),
-      ),
-    ),
+    text: Schema.NonEmptyString,
+    passage: Schema.optionalKey(Schema.NonEmptyString),
   }),
   Schema.Struct({
     action: Schema.Literals(["status", "cancel", "retry"]),

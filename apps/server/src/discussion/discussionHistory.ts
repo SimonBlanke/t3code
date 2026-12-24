@@ -1,5 +1,5 @@
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { PrepareDiscussionInput } from "@t3tools/contracts/discussion";
+import { PrepareDiscussionError, type PrepareDiscussionInput } from "@t3tools/contracts/discussion";
 import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Run,
@@ -26,9 +26,42 @@ export type HistoryReader = Pick<Threads, "getThreadShell" | "getTimelinePage"> 
   ) => Effect.Effect<Records, Effect.Error<ReturnType<Threads["getThreadRecords"]>>>;
 };
 
+type DisplayPaths = { cwd: string | undefined; homeDirectory: string };
+
+// The selection comes from rendered Markdown. Use the same text as thread search,
+// including displayed file labels, and keep punctuation and numbers significant.
+const visibleText = (text: string) => text.normalize("NFC").replace(/\s+/gu, " ").trim();
+const matchesPassage = Effect.fn("DiscussionContext.matchesPassage")(function* (
+  markdown: string,
+  passage: string,
+  paths?: Effect.Effect<DisplayPaths, PrepareDiscussionError>,
+) {
+  if (markdown.includes(passage)) return true;
+  const selection = visibleText(passage);
+  if (!selection) return false;
+  if (visibleText(markdown).includes(selection)) return true;
+  const display = paths ? yield* paths : undefined;
+  return yield* Effect.tryPromise({
+    try: async () => {
+      const { searchableMessageSegments } = await import("@t3tools/shared/threadFindText");
+      const segments = searchableMessageSegments(
+        { role: "assistant", text: markdown, streaming: false },
+        display?.cwd,
+        [],
+        undefined,
+        undefined,
+        display?.homeDirectory,
+      );
+      return segments !== null && visibleText(segments.join("\n")).includes(selection);
+    },
+    catch: () => new PrepareDiscussionError({ reason: "history" }),
+  });
+});
+
 export const readDiscussionHistory = Effect.fn("DiscussionContext.history")(function* (
   threads: HistoryReader,
   input: PrepareDiscussionInput,
+  paths?: Effect.Effect<DisplayPaths, PrepareDiscussionError>,
 ) {
   const { citation } = input;
   const pages: OrchestrationV2ProjectedTurnItem[][] = [];
@@ -54,6 +87,7 @@ export const readDiscussionHistory = Effect.fn("DiscussionContext.history")(func
       limit: 64,
     });
     const oldest = page.items[0];
+    if (!oldest && !source) break;
     if (!oldest || oldest.position >= beforePosition) return null;
     beforePosition = oldest.position;
     partial = page.hasEarlier;
@@ -63,7 +97,17 @@ export const readDiscussionHistory = Effect.fn("DiscussionContext.history")(func
     const position = source?.position;
     if (position !== undefined) pages.unshift(page.items.filter((row) => row.position <= position));
   }
-  if (!source?.item.runId) return null;
+  if (source?.item.type !== "assistant_message" || !source.item.runId) {
+    return yield* new PrepareDiscussionError({ reason: "source", sourceIssue: "missing" });
+  }
+  const { status, streaming } = source.item;
+  if (status !== "completed" || streaming) {
+    const stopped = status === "failed" || status === "cancelled" || status === "interrupted";
+    return yield* new PrepareDiscussionError({
+      reason: "source",
+      sourceIssue: stopped ? "interrupted" : "unfinished",
+    });
+  }
   const rows = pages.flat();
   if (partial && rows[0]?.sourceThreadId === citation.threadId) {
     // When the gap is local, the run index below covers every clear in the gap.
@@ -147,6 +191,9 @@ export const readDiscussionHistory = Effect.fn("DiscussionContext.history")(func
     if (isolated || boundary > 0) break;
   }
   if (!modelSelection || !eligible.has(source)) return null;
+  if (!(yield* matchesPassage(source.item.text, citation.text, paths))) {
+    return yield* new PrepareDiscussionError({ reason: "source", sourceIssue: "mismatch" });
+  }
   const summary = discussionPrompt(
     input,
     rows.filter((row) => eligible.has(row)),

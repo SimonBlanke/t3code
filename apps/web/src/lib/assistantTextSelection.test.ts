@@ -195,6 +195,31 @@ function capture(viewport: SelectionNode, selection: Selection) {
 }
 
 describe("captureAssistantTextSelection", () => {
+  it("cleans up rendered block gaps for discussion while preserving code and citation offsets", () => {
+    const start = textNode("Intro. Options");
+    const code = textNode("one();\n\n\n  two();");
+    const source = assistantSource(
+      new SelectionNode("P").append(start),
+      textNode("\n"),
+      new SelectionNode("OL").append(
+        new SelectionNode("LI").append(textNode("First")),
+        textNode("\n"),
+        new SelectionNode("LI").append(textNode("Second")),
+      ),
+      textNode("\n"),
+      new SelectionNode("PRE").append(code),
+    );
+    const captured = capture(source, nativeSelection([start, 7], [code, code.length]));
+    expect(captured?.discussionText).toBe("Options\n\nFirst\nSecond\n\n" + code.data);
+    expect(captured?.selector).toEqual(
+      selector("Options\n\n\nFirst\n\n\nSecond\n\n\n" + code.data, {
+        start: 7,
+        end: "Intro. Options First Second one(); two();".length,
+        prefix: "Intro. ",
+      }),
+    );
+  });
+
   it.each([
     { boundary: "next text", backwards: false },
     { boundary: "parent", backwards: false },

@@ -40,7 +40,6 @@ const actions = [
 
 export function DiscussionActions(props: {
   citation: AssistantCitation;
-  disabled: boolean;
   onSelect: (mode: DiscussionMode) => void;
 }) {
   const capabilities = useServerConfigs().get(props.citation.environmentId)?.environment
@@ -55,7 +54,6 @@ export function DiscussionActions(props: {
       type="button"
       size="sm-multiline"
       variant="ghost"
-      disabled={props.disabled}
       onClick={() => props.onSelect(mode)}
     >
       <Icon aria-hidden="true" />

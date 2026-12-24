@@ -28,14 +28,6 @@ const focus = {
 const MAX_HISTORY_CHARS = 80_000;
 const MAX_MESSAGE_CHARS = 12_000;
 
-// Citation offsets refer to rendered text. Markdown decoration and link targets are absent there.
-function searchable(text: string) {
-  return text
-    .replace(/^\s*\d+[.)]\s+/gmu, "")
-    .replace(/\[([^[\]]*)\]\([^()]*\)/gu, "$1")
-    .replace(/[^\p{L}\p{N}]/gu, "");
-}
-
 export function discussionPrompt(
   { mode, citation }: PrepareDiscussionInput,
   rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
@@ -49,13 +41,6 @@ export function discussionPrompt(
       !item.streaming,
   );
   if (source?.item.type !== "assistant_message") return null;
-  const anchor = searchable(citation.text);
-  if (
-    !source.item.text.includes(citation.text) &&
-    (!anchor || !searchable(source.item.text).includes(anchor))
-  )
-    return null;
-
   const messages = rows.flatMap(({ item, position }) => {
     if (
       mode !== "second-opinion" &&

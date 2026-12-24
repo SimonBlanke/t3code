@@ -10,6 +10,7 @@ import {
   RunAttemptId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { DiscussionRequest } from "@t3tools/contracts/discussion";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
@@ -19,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -37,6 +39,7 @@ import { ServerActivation } from "../serverActivation.ts";
 import * as DiscussionComparison from "./DiscussionComparison.ts";
 import * as Store from "./comparisonStore.ts";
 
+const decodeRequest = Schema.decodeEffect(DiscussionRequest);
 const parentThreadId = ThreadId.make("parent");
 const threadId = ThreadId.make("side");
 const modelSelection = {
@@ -204,6 +207,33 @@ it.effect("does not start a committed discussion after permissions change", () =
       expect((yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status).toBe("failed");
     }).pipe(Effect.provide(runtime(false)));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
+);
+
+it.effect.each(["immediate", "independent"])(
+  "delivers the full long passage in the %s discussion flow",
+  (flow) =>
+    Effect.gen(function* () {
+      const { runtime, started, turns } = yield* fixture;
+      const passage = 'A long paragraph with "quotes".\n'.repeat(3000) + "Final line.";
+      yield* Effect.gen(function* () {
+        const { service } = yield* createChat;
+        const { passage: _, ...initial } = start;
+        const request = yield* decodeRequest(
+          flow === "immediate"
+            ? { ...initial, text: "Selected passage:\n" + JSON.stringify(passage) }
+            : { ...initial, passage },
+        );
+        yield* service.request(request);
+        if (flow === "independent") {
+          expect(yield* Queue.take(started)).toBe(start.text);
+          const turn = turns.get(threadId)!;
+          yield* emit(turn, ProviderEvents.turnRunning(threadId));
+          yield* emit(turn, ProviderEvents.assistantMessage(threadId, "Independent assessment"));
+          yield* emit(turn, ProviderEvents.turnCompleted(threadId));
+        }
+        expect(yield* Queue.take(started)).toContain(JSON.stringify(passage));
+      }).pipe(Effect.provide(runtime()));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
 );
 
 it.effect("releases once after the completed assessment without a browser", () =>

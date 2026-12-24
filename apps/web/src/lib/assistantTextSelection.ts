@@ -90,6 +90,26 @@ function readAssistantText(root: HTMLElement) {
   return { text: parts.join(""), chunks };
 }
 
+// Markdown renders whitespace nodes between blocks in addition to the separators
+// used for citation offsets. Clean the discussion copy without moving those offsets.
+function discussionPassage(quote: string, start: number, chunks: TextChunk[]) {
+  let index = 0;
+  const parentAt = (offset: number) => {
+    while (index < chunks.length && chunks[index]!.end <= offset) index++;
+    const chunk = chunks[index];
+    return chunk && chunk.start <= offset ? chunk.node.parentElement : null;
+  };
+  return quote.replace(/\n{2,}/g, (breaks: string, offset: number) => {
+    const from = start + offset;
+    const to = from + breaks.length;
+    const previous = parentAt(from - 1)?.closest("li");
+    const pre = parentAt(from)?.closest("pre");
+    if (pre && pre === parentAt(to - 1)?.closest("pre")) return breaks;
+    const next = parentAt(to)?.closest("li");
+    return previous && next && previous !== next ? "\n" : "\n\n";
+  });
+}
+
 function excludedAncestor(node: Node): Element | null {
   const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
   return element?.closest(EXCLUDED_SELECTOR) ?? null;
@@ -138,7 +158,12 @@ function selectedTextBoundary(range: Range, node: Node, last: boolean): Text | n
 export function captureAssistantTextSelection(
   viewport: HTMLElement,
   selection: Selection | null,
-): { source: HTMLElement; selector: AssistantTextSelector; range: Range } | null {
+): {
+  source: HTMLElement;
+  selector: AssistantTextSelector;
+  range: Range;
+  discussionText: string;
+} | null {
   if (selection === null || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0).cloneRange();
   const first = selectedTextBoundary(range, range.commonAncestorContainer, false);
@@ -171,7 +196,13 @@ export function captureAssistantTextSelection(
   }
   if (rawStart === null) return null;
   const selector = createAssistantTextSelector(stream.text, rawStart, rawEnd);
-  return selector === null ? null : { source, selector, range };
+  if (!selector) return null;
+  return {
+    source,
+    selector,
+    range,
+    discussionText: discussionPassage(selector.text, rawStart, stream.chunks),
+  };
 }
 
 /** How much of a response a reply carries: enough to recognise it, not to resend it. */
