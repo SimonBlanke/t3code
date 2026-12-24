@@ -26,6 +26,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
+  threadRuntimeCanArchive,
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
   workingDurationShownMs,
@@ -40,6 +41,7 @@ import type { ProjectIconColor } from "@t3tools/contracts/project";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
+  ArchiveIcon,
   AlarmClockIcon,
   AlarmClockOffIcon,
   ArrowRightLeftIcon,
@@ -935,6 +937,7 @@ type SidebarThreadRowProps = {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onArchive: (threadRef: ScopedThreadRef) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart: (
     threadRef: ScopedThreadRef,
@@ -1288,7 +1291,30 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
-  const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
+  const archiveControl =
+    canOperateThread && !pendingSync && threadRuntimeCanArchive(thread.runtime) ? (
+      <SharedTooltipTrigger
+        side="right"
+        label={gt`Archive thread`}
+        render={
+          <button
+            type="button"
+            aria-label={gt`Archive thread`}
+            className="inline-flex cursor-pointer items-center rounded-md px-1.5 text-muted-foreground hover:text-foreground"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              props.onArchive(threadRef);
+            }}
+          />
+        }
+      >
+        <ArchiveIcon className="size-3.5" />
+      </SharedTooltipTrigger>
+    ) : null;
+  const hasStatusSlotControls =
+    archiveControl !== null || props.settlementSupported || showSnoozeButton || hasUnsentDraft;
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
@@ -1891,12 +1917,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
-    const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
+    const controlsTakeRoom =
+      (outline || archiveControl !== null) && "group-any-hover/sidebar-row:static";
     // The label only steps aside for a control that takes its place.
     const hoverControlRenders =
-      variantAction === "unsnooze"
+      archiveControl !== null ||
+      (variantAction === "unsnooze"
         ? props.snoozeSupported
-        : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);
+        : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton));
     return (
       <li
         data-thread-item={threadKey}
@@ -1967,7 +1995,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
-                outline ? "ps-3" : inFolder && "ps-9",
+                outline ? "ps-3" : inFolder && (props.section === "settled" ? "ps-12" : "ps-9"),
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -2031,12 +2059,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               >
                 <span
                   className={cn(
-                    "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
+                    "inline-flex justify-end tabular-nums text-secondary-label",
                     hoverControlRenders && "group-any-hover/sidebar-row:opacity-0",
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
                     hoverControlRenders &&
-                      ((variantAction === "settle" && showSnoozeButton) || outline) &&
+                      (archiveControl !== null ||
+                        (variantAction === "settle" && showSnoozeButton) ||
+                        outline) &&
                       "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
                     // The open menu takes the row's hover, so it holds the label where hover put it.
                     snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
@@ -2076,49 +2106,49 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     </span>
                   )}
                 </span>
-                {!hoverControlRenders ? null : variantAction === "unsnooze" ? (
-                  <button
-                    type="button"
-                    aria-label={gt`Wake thread now`}
-                    onClick={handleUnsnoozeClick}
-                    onPointerDown={handleActionPointerDown}
-                    className={cn(
-                      "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                      controlsTakeRoom,
-                    )}
-                  >
-                    <AlarmClockOffIcon className="mb-px size-3" />
-                  </button>
-                ) : variantAction === "unsettle" ? (
-                  <SharedTooltipTrigger
-                    side="right"
-                    render={
+                {!hoverControlRenders ? null : variantAction !== "settle" ? (
+                  <span className="pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100">
+                    {variantAction === "unsnooze" ? (
                       <button
                         type="button"
-                        aria-label={gt`Un-settle thread`}
-                        onClick={handleUnsettleClick}
+                        aria-label={gt`Wake thread now`}
+                        onClick={handleUnsnoozeClick}
                         onPointerDown={handleActionPointerDown}
-                        className={cn(
-                          "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                          controlsTakeRoom,
-                        )}
-                      />
-                    }
-                    label={
-                      <>
-                        <T>Un-settle thread</T>
-                      </>
-                    }
-                  >
-                    <Undo2Icon className="mb-px size-3.5" />
-                  </SharedTooltipTrigger>
+                        className="inline-flex cursor-pointer items-center rounded-md px-1.5 text-muted-foreground hover:text-foreground"
+                      >
+                        <AlarmClockOffIcon className="mb-px size-3" />
+                      </button>
+                    ) : (
+                      <SharedTooltipTrigger
+                        side="right"
+                        render={
+                          <button
+                            type="button"
+                            aria-label={gt`Un-settle thread`}
+                            onClick={handleUnsettleClick}
+                            onPointerDown={handleActionPointerDown}
+                            className="inline-flex cursor-pointer items-center rounded-md px-1.5 text-muted-foreground hover:text-foreground"
+                          />
+                        }
+                        label={
+                          <>
+                            <T>Un-settle thread</T>
+                          </>
+                        }
+                      >
+                        <Undo2Icon className="mb-px size-3.5" />
+                      </SharedTooltipTrigger>
+                    )}
+                    {archiveControl}
+                  </span>
                 ) : (
                   <span
                     className={cn(
                       "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
                       showSnoozeButton && "group-any-hover/sidebar-row:static",
                       controlsTakeRoom,
-                      showSnoozeButton && "has-[:focus-visible]:static",
+                      (showSnoozeButton || archiveControl !== null) &&
+                        "has-[:focus-visible]:static",
                       snoozeMenuOpen && "pointer-events-auto static opacity-100",
                     )}
                   >
@@ -2153,6 +2183,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         <CheckIcon className="size-3" />
                       </SharedTooltipTrigger>
                     ) : null}
+                    {archiveControl}
                   </span>
                 )}
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
@@ -2327,6 +2358,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         <T>Settle</T>
                       </SharedTooltipTrigger>
                     ) : null}
+                    {archiveControl}
                   </span>
                 ) : null}
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}

@@ -45,7 +45,7 @@ import {
   useServerConfigEnvironmentIds,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -1069,6 +1069,65 @@ describe("sidebar settled pagination", () => {
 });
 
 describe("sidebar settled placement", () => {
+  it("keeps a settled-only project reachable and restores its bookmark when the thread returns", async () => {
+    using stack = new DisposableStack();
+    const settings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(settings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const first = project("optimizer");
+    const second = project("network");
+    const rows = [first, second].map((owner) =>
+      makeThreadFixture({
+        environmentId: owner.environmentId,
+        projectId: owner.id,
+        id: ThreadId.make(owner.title),
+        title: owner.title + " notes",
+        settledOverride: "settled",
+        settledAt: "2026-03-01T10:00:00.000Z",
+      }),
+    );
+    const saved = rows[1]!;
+    const storage = "t3code:sidebar:bookmarks";
+    stack.defer(() => {
+      localStorage.removeItem(storage);
+      localStorage.removeItem("t3code:sidebar:project-settled");
+      vi.mocked(useProjects).mockRestore();
+      vi.mocked(useQuietThreadShells).mockRestore();
+      vi.mocked(useConnectedEnvironmentIds).mockRestore();
+    });
+    localStorage.setItem(storage, JSON.stringify([scopeThreadRef(saved.environmentId, saved.id)]));
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([saved.environmentId]);
+    vi.mocked(useProjects).mockReturnValue([first, second]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(rows);
+    const sidebar = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(sidebar());
+    const headers = () => [
+      ...screen.container.querySelectorAll<HTMLButtonElement>(
+        'button[data-sidebar-row$=":settled"]',
+      ),
+    ];
+    expect(headers()).toHaveLength(2);
+    const folder = headers().find((button) => button.dataset.sidebarParent?.includes("network"))!;
+    await userEvent.click(folder);
+    const history = () =>
+      screen.container.querySelectorAll('[data-thread-item][data-sidebar-section="settled"]');
+    expect(history()).toHaveLength(1);
+    expect(history()[0]!.textContent).toContain(saved.title);
+    const bookmark = screen.getByRole("button", { name: saved.title, exact: true });
+    await expect.element(bookmark).toBeVisible();
+    vi.mocked(useQuietThreadShells).mockReturnValue(rows.slice(0, 1));
+    await screen.rerender(sidebar());
+    await expect.element(bookmark).not.toBeInTheDocument();
+    vi.mocked(useQuietThreadShells).mockReturnValue(rows);
+    await screen.rerender(sidebar());
+    await expect.element(bookmark).toBeVisible();
+    expect(history()).toHaveLength(1);
+  });
+
   // regression: #57384 a settled thread showed in Active while its environment's config was missing
   it("keeps a settled thread in Settled while its environment's config has not loaded", async () => {
     const activeProject = project("active");

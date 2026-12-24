@@ -12,6 +12,7 @@ export type ThreadActionMenuId =
   | "new-thread-on-branch"
   | "turn-into-project"
   | "project-settings"
+  | "bookmark"
   | "pin"
   | "unpin"
   | "settle"
@@ -155,6 +156,7 @@ export type SidebarThreadMenuState = Omit<
   "canFind" | "autoSettleEnabled" | "groups" | "supports"
 > & {
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
+  readonly bookmarked?: boolean;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
   readonly confirmsDelete: boolean;
 };
@@ -165,6 +167,7 @@ export type SidebarThreadMenuState = Omit<
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
+    "bookmark",
     "find",
     "organize",
     "hand-off",
@@ -386,6 +389,16 @@ export function buildSidebarThreadMenuItems(
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
         ]
       : []),
+    ...(state.bookmarked === undefined
+      ? []
+      : [
+          {
+            id: "bookmark" as const,
+            label: state.bookmarked
+              ? resolve(msg("Remove bookmark"))
+              : resolve(msg("Bookmark thread")),
+          },
+        ]),
     ...(state.supports.snooze
       ? [
           state.isSnoozed

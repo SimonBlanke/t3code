@@ -84,9 +84,17 @@ Mobile cannot start a thread in a group, drag threads, or add several selected t
 
 ### Group threads by project (beta)
 
-Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project chosen.
+Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above the project folders and Snoozed stays below. The custom desktop frontend puts **Settled** inside each project, below its active threads. Expand the project and then **Settled** to see its history. The sidebar remembers which histories you leave open. Mobile keeps one Settled section below the folders. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project chosen.
 
 On web and desktop, set **Settings → General → Project order** to **Manual**, then drag a project heading onto another heading to move the folder and its threads. Pinned projects stay above unpinned projects.
+
+### Bookmarks in the custom desktop frontend
+
+Right-click a thread and choose **Bookmark thread** to keep a link at the bottom of the sidebar across project filters. You can settle the thread and still open it from **Bookmarks**. Use the menu beside a bookmark to move it up or down or remove it. In the grouped sidebar, **Pin** keeps active work at the top across project filters. Settling a thread clears its pin.
+
+Hover over an idle thread and select **Archive thread** to hide it and its bookmark. Choose **Undo** within five seconds or restore the thread later in **Settings → Archive**. Its bookmark reappears in the saved order.
+
+Bookmarks are local to the current profile. Open the menu beside **Bookmarks** and select **Export bookmarks** to save `bookmarks.json`. This file contains ordered environment and thread IDs, including hidden bookmarks. It contains no messages. **Import bookmarks** keeps your existing order and appends new links in file order. You need access to the original threads to open them. [Workspace exports](workspace-configuration.md) stay separate.
 
 ## Settle, snooze, and archive
 
