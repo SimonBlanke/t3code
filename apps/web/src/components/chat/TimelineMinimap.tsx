@@ -1,5 +1,6 @@
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
 import {
+  useEffect,
   useImperativeHandle,
   useRef,
   useState,
@@ -9,7 +10,7 @@ import {
   type SyntheticEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { T, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import {
@@ -23,6 +24,9 @@ import {
 } from "./MessagesTimeline.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
+import { TimelineContents } from "./TimelineContents";
+import { contentsFor, type ThreadHeading } from "./timelineHeadings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 
 // A release outside the window can skip `mouseup`, so the next button-free
@@ -53,18 +57,22 @@ export function TimelineMinimap({
   items,
   stripMap,
   onSelect,
+  gutter = 0,
+  partial = false,
 }: {
+  gutter?: number;
+  partial?: boolean;
   scrollNode: HTMLElement;
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
   ref: Ref<{
-    setCurrentIndex(index: number | null): void;
+    setCurrentIndex(index: number | null, readingId?: string, ordinal?: number | null): void;
     setAtEnd(atEnd: boolean): void;
     step(direction: "previous" | "next"): boolean;
   }>;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
-  onSelect: (item: TimelineMinimapItem) => void;
+  onSelect: (item: TimelineMinimapItem, heading?: ThreadHeading) => void;
 }) {
   const gt = useGT();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -72,6 +80,48 @@ export function TimelineMinimap({
   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
   const [atEnd, setAtEnd] = useState(false);
 
+  const [readingId, setReadingId] = useState<string>();
+  const [ordinal, setOrdinal] = useState<number | null>(null);
+  const previewRef = useRef<HTMLElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelTimers = () => {
+    clearTimeout(closeTimer.current);
+    clearTimeout(hoverTimer.current);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel pending pointer transitions when a thread closes
+  useEffect(
+    () => () => {
+      clearTimeout(closeTimer.current);
+      clearTimeout(hoverTimer.current);
+    },
+    [],
+  );
+  const dismiss = () => {
+    cancelTimers();
+    const panel = previewRef.current;
+    if (panel?.contains(panel.ownerDocument.activeElement)) {
+      buttonRef.current?.focus({ preventScroll: true });
+    }
+    setActiveIndex(null);
+  };
+  const selectFromContents = useStableCallback(
+    (item: TimelineMinimapItem, heading?: ThreadHeading) => {
+      dismiss();
+      onSelect(item, heading);
+    },
+  );
+  const leave = () => {
+    cancelTimers();
+    closeTimer.current = setTimeout(
+      () => {
+        const panel = previewRef.current;
+        if (!panel?.contains(panel.ownerDocument.activeElement)) setActiveIndex(null);
+      },
+      gutter >= 240 ? 300 : 650,
+    );
+  };
   const [railHeight, setRailHeight] = useState(0);
   const railRef = (node: HTMLDivElement | null) => {
     if (!node) return;
@@ -109,10 +159,6 @@ export function TimelineMinimap({
   );
   const navigationInteractive =
     resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;
-  const activeTopPercent =
-    resolvedActiveIndex === null
-      ? 0
-      : resolveTimelineMinimapTopPercent(resolvedActiveIndex, items.length);
   const resolvedCurrentIndex =
     currentIndex !== null && currentIndex >= 0 && currentIndex < items.length ? currentIndex : null;
   const previousItem =
@@ -127,7 +173,11 @@ export function TimelineMinimap({
     setFocus(null);
   }
   useImperativeHandle(ref, () => ({
-    setCurrentIndex,
+    setCurrentIndex(index, id, heading) {
+      setCurrentIndex(index);
+      setReadingId(id);
+      setOrdinal(heading ?? null);
+    },
     setAtEnd,
     step: (direction) => {
       const item = direction === "previous" ? previousItem : nextItem;
@@ -160,17 +210,27 @@ export function TimelineMinimap({
 
   const updateActiveIndexFromPointer = (event: MouseEvent<HTMLElement>) => {
     const nextIndex = resolveActiveIndexFromPointer(event);
-    setActiveIndex(nextIndex);
+    cancelTimers();
+    if (nextIndex === activeIndex) return;
+    // A diagonal move into the preview crosses neighbouring strips.
+    hoverTimer.current = setTimeout(
+      () => setActiveIndex(nextIndex),
+      activeIndex === null ? 120 : 85,
+    );
   };
 
   const moveActiveIndex = (delta: number) => {
+    cancelTimers();
     setActiveIndex((current) => {
       const base = current ?? resolvedCurrentIndex ?? 0;
       return Math.max(0, Math.min(items.length - 1, base + delta));
     });
   };
 
-  if (items.length < TIMELINE_MINIMAP_MIN_ITEMS) {
+  if (
+    items.length < TIMELINE_MINIMAP_MIN_ITEMS &&
+    (!items[0] || !contentsFor(items[0]).headings.length)
+  ) {
     return null;
   }
 
@@ -221,11 +281,12 @@ export function TimelineMinimap({
             }}
           />
           <button
+            ref={buttonRef}
             aria-label={gt`Jump to message: ${{ text: activeItem?.userText ?? gt`User message` }}`}
             className="absolute inset-y-0 left-0 w-full cursor-pointer bg-transparent before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] focus-visible:outline-none"
             onBlur={() => {
               railControl.onBlur();
-              setActiveIndex(null);
+              leave();
             }}
             onClick={(event) => {
               const withoutPointer = event.detail === 0;
@@ -234,11 +295,13 @@ export function TimelineMinimap({
                 : resolveActiveIndexFromPointer(event);
               const selectedItem = nextIndex === null ? null : (items[nextIndex] ?? null);
               if (selectedItem) {
+                dismiss();
                 onSelect(selectedItem);
               }
               if (!withoutPointer) event.currentTarget.blur();
             }}
             onFocus={(event) => {
+              cancelTimers();
               railControl.onFocus(event);
               setActiveIndex((current) => current ?? resolvedCurrentIndex ?? 0);
             }}
@@ -248,10 +311,15 @@ export function TimelineMinimap({
               if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
               event.preventDefault();
               event.stopPropagation();
-              setActiveIndex(null);
+              dismiss();
             }}
             onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
+              if (event.key === "ArrowRight" && activeItem) {
+                event.preventDefault();
+                previewRef.current
+                  ?.querySelector<HTMLButtonElement>("[data-contents-prompt]")
+                  ?.focus();
+              } else if (event.key === "ArrowDown") {
                 event.preventDefault();
                 moveActiveIndex(1);
               } else if (event.key === "ArrowUp") {
@@ -268,7 +336,7 @@ export function TimelineMinimap({
             onMouseEnter={railControl.onMouseEnter}
             onMouseLeave={() => {
               railControl.onMouseLeave();
-              setActiveIndex(null);
+              leave();
             }}
             onMouseMove={(event) => {
               if (event.buttons !== 0 && !pressedOnStripRef.current) return;
@@ -292,6 +360,19 @@ export function TimelineMinimap({
   );
   return (
     <>
+      <TimelineContents
+        items={items}
+        gutter={gutter}
+        partial={partial}
+        currentId={readingId ?? items[resolvedCurrentIndex ?? 0]?.id}
+        ordinal={ordinal}
+        activeItem={activeItem}
+        previewRef={previewRef}
+        onEnter={cancelTimers}
+        onLeave={leave}
+        onDismiss={dismiss}
+        onSelect={selectFromContents}
+      />
       {createPortal(
         <div className="pointer-events-none visible sticky bottom-0 z-40 h-0">{hitArea}</div>,
         scrollNode,
@@ -362,34 +443,10 @@ export function TimelineMinimap({
                     }
                   };
                 }}
-                style={{ top }}
+                style={{ top, maxWidth: Math.max(8, hitStripWidth) }}
               />
             );
           })}
-          {activeItem ? (
-            // Display-only: it overlaps the message column, and the strip keeps tracking beneath it.
-            <span
-              className="absolute left-8 w-80 -translate-y-1/2"
-              style={{ top: `${activeTopPercent}%` }}
-            >
-              <span className="dropdown-glass block rounded-xl p-3 text-left text-popover-foreground shadow-xl shadow-black/25">
-                <span
-                  dir="auto"
-                  className="block max-w-full truncate text-sm font-medium leading-5"
-                >
-                  {activeItem.userText ?? <T>User message</T>}
-                </span>
-                {activeItem.assistantText ? (
-                  <span
-                    dir="auto"
-                    className="mt-1 line-clamp-3 max-h-[3.75rem] text-muted-foreground text-sm leading-5"
-                  >
-                    {activeItem.assistantText}
-                  </span>
-                ) : null}
-              </span>
-            </span>
-          ) : null}
         </div>
       </div>
     </>

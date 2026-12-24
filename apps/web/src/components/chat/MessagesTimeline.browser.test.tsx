@@ -3184,3 +3184,49 @@ it("fills a secret request field that holds only whitespace from a composer past
   expect(filled).toBe(true);
   expect(input.value).toBe("sk-test-dummy-value");
 });
+
+it("navigates to a repeated heading in an unmounted reply and keeps the prompt rail usable", async () => {
+  setup();
+  const entries = Array.from({ length: 28 }, (_, i) => [
+    message(`Question ${i}`, {}, `toc-user-${i}`),
+    message(
+      `## Results\n\n${"Long answer. ".repeat(120)}\n\n### Results\n\nThe other result in answer ${i}.`,
+      { role: "assistant" },
+      `toc-assistant-${i}`,
+    ),
+  ]).flat();
+  await using screen = await renderTimeline(entries);
+  const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  const selector = '[data-timeline-row-id="entry-toc-assistant-4"]';
+  await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+  expect(viewport.querySelector(selector)).toBeNull();
+  await click(screen.button("Table of contents"));
+  await click(screen.button("Expand Question 4"));
+  const group = screen.button("Collapse Question 4").parentElement!.parentElement!;
+  const heading = group.querySelector<HTMLElement>('[data-heading-index="1"]')!;
+  await click(heading);
+  await vi.waitFor(() => {
+    const target = viewport.querySelector(`${selector} .chat-markdown h3`);
+    expect(target).toBeTruthy();
+    expect(target!.getBoundingClientRect().top - viewport.getBoundingClientRect().top).toBeCloseTo(
+      24,
+      0,
+    );
+    expect(heading.getAttribute("aria-current")).toBe("location");
+  });
+  const panel = screen.container.querySelector("[data-timeline-contents]")!;
+  expect(panel.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    viewport.getBoundingClientRect().top,
+  );
+  const rail = screen.button(/^Jump to message/);
+  await act(() => rail.focus());
+  await userEvent.keyboard("{Home}{ArrowDown}{ArrowDown}{Enter}");
+  await vi.waitFor(() => {
+    const prompt = viewport.querySelector('[data-timeline-row-id="entry-toc-user-2"]');
+    expect(prompt).toBeTruthy();
+    expect(prompt!.getBoundingClientRect().top - viewport.getBoundingClientRect().top).toBeCloseTo(
+      24,
+      0,
+    );
+  });
+});

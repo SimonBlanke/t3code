@@ -17,11 +17,15 @@ import { isEscapedAlertQuote, isMarkdownHardBreak, markdownTree } from "~/markdo
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
+type MessageRow = Extract<MessagesTimelineRow, { kind: "message" }>;
+
 export interface TimelineMinimapItem {
   readonly id: string;
   readonly rowIndex: number;
   readonly userText: string | null;
   readonly assistantText: string | null;
+  readonly prompt?: MessageRow;
+  readonly answer?: { row: MessageRow; index: number } | null;
 }
 
 export function deriveTimelineMinimapItems(
@@ -34,21 +38,21 @@ export function deriveTimelineMinimapItems(
       continue;
     }
 
+    const answer = resolveFinalAnswerForTurn(rows, index);
     items.push({
+      prompt: row,
+      answer,
       id: row.id,
       rowIndex: index,
       userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
-      assistantText: resolveFinalAssistantTextForTurn(rows, index),
+      assistantText: answer?.row.message.text ?? null,
     });
   }
   return items;
 }
 
-function resolveFinalAssistantTextForTurn(
-  rows: ReadonlyArray<MessagesTimelineRow>,
-  userRowIndex: number,
-) {
-  let finalAssistantText: string | null = null;
+function resolveFinalAnswerForTurn(rows: ReadonlyArray<MessagesTimelineRow>, userRowIndex: number) {
+  let answer: TimelineMinimapItem["answer"] = null;
   for (let index = userRowIndex + 1; index < rows.length; index += 1) {
     const row = rows[index];
     if (row?.kind !== "message") {
@@ -58,10 +62,10 @@ function resolveFinalAssistantTextForTurn(
       break;
     }
     if (row.message.role === "assistant" && /\S/.test(row.message.text)) {
-      finalAssistantText = row.message.text;
+      answer = { row, index };
     }
   }
-  return finalAssistantText;
+  return answer;
 }
 
 // Elements whose children run together; every other element is separated by a space.
@@ -231,7 +235,7 @@ function markdownMinimapPreview(
 }
 
 // Quote and chip text is literal, so Markdown sees each as a character the message lacks.
-function userMessagePreview(text: string) {
+export function userMessagePreview(text: string) {
   const hidden = new Map<string, string>();
   let code = 0xe000;
   const hide = (literal: string) => {

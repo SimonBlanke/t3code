@@ -136,6 +136,8 @@ import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { TimelineMinimap } from "./TimelineMinimap";
+import { readingHeading, useTimelineHeadingNavigation } from "./timelineHeadings";
+import { toastManager } from "../ui/toast";
 import {
   type TimelineRowSharedState,
   type TimelineRowActivityState,
@@ -980,6 +982,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onCitationListLoad();
     setFindListReady(true);
   };
+  const [contentsGutter, setContentsGutter] = useState(0);
+  const headings = useTimelineHeadingNavigation(listRef, listIdentityKey, () => {
+    toastManager.add({ type: "error", title: gt`Could not jump to this heading.` });
+  });
   const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
   // while full screen releases its pin too.
@@ -1098,7 +1104,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
       visibleEnd: currentRange.end,
       rowIndices: minimapRowIndices,
     });
-    minimapRef.current?.setCurrentIndex(nextCurrentIndex);
+    // Previous/next use the first visible prompt. The text at the top may still be its predecessor's answer.
+    const start = currentRange.start;
+    const reading =
+      start === null ? undefined : minimapItems.findLast((item) => item.rowIndex <= start);
+    const heading =
+      start !== null && reading?.answer?.index === start && viewport
+        ? readingHeading(
+            state.elementAtIndex(start),
+            viewport.getBoundingClientRect().top + currentInset,
+          )
+        : null;
+    const selected = viewport && headings.selectedAt(viewport.scrollTop);
+    minimapRef.current?.setCurrentIndex(
+      nextCurrentIndex,
+      selected?.id ?? reading?.id,
+      selected?.ordinal ?? heading,
+    );
     // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
     minimapRef.current?.setAtEnd(
       viewport !== undefined &&
@@ -1348,6 +1370,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const sideGutter = lane
       ? lane.getBoundingClientRect().left - viewportElement.getBoundingClientRect().left
       : 0;
+    setContentsGutter(Math.max(0, Math.floor(sideGutter)));
     const nextHasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(sideGutter);
     setMinimapHasPersistentGutter((current) =>
       current === nextHasPersistentGutter ? current : nextHasPersistentGutter,
@@ -1651,6 +1674,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
+      headings.cancel();
       if (
         (navigation.source === "wheel" || navigation.source === "key") &&
         navigation.direction === "up" &&
@@ -1891,7 +1915,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         <TimelineRowActivityCtx value={activityState}>
           <TooltipScrollDismissArea
             ref={attachTimelineViewportElement}
-            className="relative h-full min-h-0 @container-size"
+            className="relative flex h-full min-h-0 flex-col @container-size"
             data-assistant-citation-viewport="true"
             data-thread-find-key={listIdentityKey}
             data-timeline-loading={loading ? "true" : undefined}
@@ -1947,6 +1971,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               showsHorizontalScrollIndicator={false}
               className={cn(
                 "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
+                minimapItems.length > 0 && "max-sm:ps-8 not-in-data-[chat-canvas]:ps-8",
                 topFadeEnabled && "topbar-scroll-fade",
                 // Scrolling to an unmeasured row lands a frame late; don't paint the rows it passes.
                 restoringThreadPosition &&
@@ -1960,14 +1985,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
             />
             {timelineScrollNode ? (
               <TimelineMinimap
+                key={listIdentityKey}
                 ref={minimapRef}
+                gutter={contentsGutter}
+                partial={historyHasMore || gapSeamsByRow.size > 0}
                 scrollNode={timelineScrollNode}
                 items={minimapItems}
                 hasPersistentGutter={minimapHasPersistentGutter}
                 hitStrip={minimapHitStrip}
                 stripMap={minimapStripMap}
-                onSelect={(item) => {
+                onSelect={(item, heading) => {
                   navigateTimeline();
+                  if (heading) {
+                    void headings.jump(item, heading).then(scheduleMinimapRefresh);
+                    return;
+                  }
                   void listRef.current?.scrollToIndex({
                     index: item.rowIndex,
                     animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
