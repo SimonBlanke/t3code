@@ -1,4 +1,15 @@
-/* The floating workspace controls otherwise cover the close button in this modal sheet. */
-[data-base-ui-portal]:has(> [data-slot="sheet-viewport"] > [data-discussion-review]) {
-  --z-sheet: 51;
+[data-discussion-review] > div {
+  max-height: min(36dvh, 20rem);
+}
+
+[data-discussion-review] summary {
+  cursor: pointer;
+  font-weight: 500;
+  padding-block: 0.25rem;
+}
+
+[data-discussion-review] blockquote {
+  max-height: 7rem;
+  overflow: auto;
+  overscroll-behavior: contain;
 }

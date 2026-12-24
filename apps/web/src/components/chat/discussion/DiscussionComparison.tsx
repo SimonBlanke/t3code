@@ -12,7 +12,13 @@ import { useServerConfigs } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-export function DiscussionComparison({ target }: { target: ScopedThreadRef }) {
+export function DiscussionComparison({
+  target,
+  started,
+}: {
+  target: ScopedThreadRef;
+  started: boolean;
+}) {
   const { threadId, environmentId } = target;
   const enabled = useServerConfigs().get(environmentId)?.environment.capabilities.discussionContext;
   const permitted = useAtomValue(threadEnvironment.discussion.permissionAtom(environmentId));
@@ -49,10 +55,10 @@ export function DiscussionComparison({ target }: { target: ScopedThreadRef }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read server state on opening a side chat, including on another device
   useEffect(() => {
-    if (!enabled || !permitted) return;
+    if (!enabled || !permitted || !started) return;
     void request("status");
     return () => current.current?.abort();
-  }, [enabled, permitted, request]);
+  }, [enabled, permitted, started, request]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancellation and delivery can happen without any timeline change
   useEffect(() => {

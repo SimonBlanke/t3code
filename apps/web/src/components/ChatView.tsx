@@ -81,6 +81,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { DiscussionMode } from "@t3tools/contracts/discussion";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -3540,9 +3541,12 @@ export default function ChatView(props: ChatViewProps) {
                   ? gt`Available once the thread's worktree is set up.`
                   : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
-  // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
-  const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
-    sideChat.openDraft(formatAssistantCitationForComposer(citation)),
+  // Discussion passages travel as draft metadata, not size-limited citation URLs.
+  const askInSideChatStable = useStableCallback(
+    (citation: AssistantCitation, mode?: DiscussionMode) =>
+      mode
+        ? sideChat.openDraft("", { mode, citation })
+        : sideChat.openDraft(formatAssistantCitationForComposer(citation)),
   );
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);

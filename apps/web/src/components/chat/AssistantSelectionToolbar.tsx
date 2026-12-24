@@ -34,7 +34,8 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
-import { DiscussionActions, useDiscussionReview } from "./discussion/DiscussionReview";
+import type { DiscussionMode } from "@t3tools/contracts/discussion";
+import { DiscussionActions } from "./discussion/DiscussionReview";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionToolbar({
@@ -52,7 +53,7 @@ export function AssistantSelectionToolbar({
   onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
   getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
   /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
-  onAskInSideChat?: (citation: AssistantCitation) => boolean;
+  onAskInSideChat?: (citation: AssistantCitation, mode?: DiscussionMode) => boolean;
   /** Reads a reply aloud from the start of the selection. */
   readFromHere?: {
     readonly canRead: (messageId: MessageId) => boolean;
@@ -68,7 +69,6 @@ export function AssistantSelectionToolbar({
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
-  const discussion = useDiscussionReview(threadRef);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
@@ -242,7 +242,6 @@ export function AssistantSelectionToolbar({
     };
   }, [hiddenThread, threadRef, view, viewport]);
 
-  if (discussion.sheet) return discussion.sheet;
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const dismiss = () => {
@@ -339,10 +338,8 @@ export function AssistantSelectionToolbar({
         <DiscussionActions
           citation={selection.citation}
           onSelect={(mode) => {
-            void discussion.open({
-              mode,
-              citation: { ...selection.citation, text: selection.discussionText },
-            });
+            if (!onAskInSideChat({ ...selection.citation, text: selection.discussionText }, mode))
+              return;
             view.getSelection()?.removeAllRanges();
             dismiss();
           }}

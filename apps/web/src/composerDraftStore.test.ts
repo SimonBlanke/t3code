@@ -20,7 +20,13 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
@@ -824,6 +830,43 @@ describe("composerDraftStore thread contexts", () => {
   );
 
   beforeEach(resetComposerDraftStore);
+
+  it("keeps a prepared discussion on its side chat when the typed prompt moves or clears", () => {
+    const store = useComposerDraftStore.getState();
+    const parentRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("parent"));
+    const text = "Selected passage. ".repeat(8000);
+    const discussion = {
+      input: {
+        mode: "second-opinion",
+        citation: {
+          version: 1,
+          ...parentRef,
+          messageId: MessageId.make("source"),
+          text,
+          start: 0,
+          end: text.length,
+          prefix: "",
+          suffix: "",
+        },
+      },
+      context: "Edited neutral brief",
+      partialHistory: true,
+    } as const;
+    store.setDiscussion(threadRef, discussion);
+    store.setPrompt(threadRef, "Extra instructions");
+    store.moveComposerContent(threadRef, parentRef);
+    expect(store.getComposerDraft(parentRef)?.prompt).toBe("Extra instructions");
+    expect(store.getComposerDraft(parentRef)?.discussion).toBeUndefined();
+    store.clearComposerContent(threadRef);
+    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+      JSON.parse(JSON.stringify(persisted)),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.discussion).toEqual(discussion);
+    store.setDiscussion(threadRef, undefined);
+    expect(store.getComposerDraft(threadRef)?.discussion).toBeUndefined();
+  });
 
   it("attaches once per thread, appends one chip, and survives persistence", () => {
     const store = useComposerDraftStore.getState();

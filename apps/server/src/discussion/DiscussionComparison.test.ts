@@ -209,12 +209,56 @@ it.effect("does not start a committed discussion after permissions change", () =
   }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
 );
 
+it.effect("keeps the composer's attachment and context without leaking reply references", () =>
+  Effect.gen(function* () {
+    const { runtime } = yield* fixture;
+    yield* Effect.gen(function* () {
+      const { orchestrator, service } = yield* createChat;
+      const reference = {
+        version: 1,
+        kind: "thread",
+        contextId: "parent",
+        label: "Parent",
+        threadId: parentThreadId,
+        environmentId: "local",
+        title: "Parent",
+      };
+      const withReference = yield* decodeRequest({
+        ...start,
+        context: { version: 1, records: [reference] },
+      });
+      const rejected = yield* Effect.flip(service.request(withReference));
+      expect(rejected.reason).toBe("disclosure");
+      const file = { name: "notes.md", mimeType: "text/markdown", sizeBytes: 4 };
+      const attachments = [{ type: "file", id: "upload-1", ...file }] as const;
+      const context = {
+        version: 1,
+        records: [
+          {
+            version: 1,
+            kind: "file",
+            contextId: "notes",
+            label: file.name,
+            attachmentId: "upload-1",
+            ...file,
+          },
+        ],
+      } as const;
+      const request = yield* decodeRequest({ ...start, attachments, context });
+      expect(yield* service.request(request)).toBe("waiting");
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      expect(projection.messages).toMatchObject([{ text: start.text, attachments, context }]);
+      expect(JSON.stringify(projection)).not.toContain(start.passage);
+    }).pipe(Effect.provide(runtime(false)));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
+);
+
 it.effect.each(["immediate", "independent"])(
   "delivers the full long passage in the %s discussion flow",
   (flow) =>
     Effect.gen(function* () {
       const { runtime, started, turns } = yield* fixture;
-      const passage = 'A long paragraph with "quotes".\n'.repeat(3000) + "Final line.";
+      const passage = 'A long paragraph with "quotes".\n'.repeat(5000) + "Final line.";
       yield* Effect.gen(function* () {
         const { service } = yield* createChat;
         const { passage: _, ...initial } = start;

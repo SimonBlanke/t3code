@@ -35,6 +35,7 @@ describe("discussion prompts", () => {
     expect(prompt).not.toContain(citation.suffix);
     const solution = "Nimm Ansatz B. Behalte das bestehende Schema.";
     expect(assessmentRepeatsPassage(prompt, "tools")).toBe(false);
+    expect(assessmentRepeatsPassage("Ultrathink:\n" + prompt, "tools")).toBe(false);
     expect(assessmentRepeatsPassage(prompt + "\nUse tools.", "tools")).toBe(true);
     expect(assessmentRepeatsPassage(prompt, "A")).toBe(false);
     expect(repeatsDiscussionPassage("Nimm **Ansatz** B.", solution)).toBe(true);

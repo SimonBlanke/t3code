@@ -1278,9 +1278,12 @@ export const layer: Layer.Layer<
         });
         return;
       }
+      // Discussion prompts include a full, separately selected passage. The normal
+      // composer limit still applies to the user's own typed instructions.
       if (
+        !run.discussionPhase &&
         expandAssistantCitationsForProvider(providerMessage.text).length >
-        PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+          PROVIDER_SEND_TURN_MAX_INPUT_CHARS
       ) {
         yield* writeBeforeStart({
           run,

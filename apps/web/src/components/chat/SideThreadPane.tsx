@@ -459,7 +459,11 @@ export default function SideThreadPane(props: {
         />
       )}
       {isSideChat && !poppedOut ? (
-        <DiscussionComparison key={scopedThreadKey(threadRef)} target={threadRef} />
+        <DiscussionComparison
+          key={scopedThreadKey(threadRef)}
+          target={threadRef}
+          started={!!shell?.latestRun}
+        />
       ) : null}
       {renderState === "missing" ? (
         <p className="p-3 text-xs text-muted-foreground">

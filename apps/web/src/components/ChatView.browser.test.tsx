@@ -11,6 +11,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { DiscussionRequest } from "@t3tools/contracts/discussion";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
@@ -570,6 +571,65 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
   await expect
     .element(page.getByRole("button", { name: "Stopping" }), { timeout: 2_000 })
     .toBeDisabled();
+});
+
+it("starts Deep Dive from the side chat with the model chosen while context was loading", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("discussion", 1);
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    discussions: true,
+    providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
+  });
+  const ready = Promise.withResolvers<void>();
+  using _prepare = answerRpc(WS_METHODS.serverPrepareDiscussion, () =>
+    Effect.promise(() => ready.promise).pipe(
+      Effect.as({
+        context: "Original context",
+        partialHistory: false,
+        modelSelection: thread.modelSelection,
+      }),
+    ),
+  );
+  const starts: DiscussionRequest[] = [];
+  using _send = answerRpc(WS_METHODS.serverDiscussion, (request: DiscussionRequest) => {
+    if (request.action === "start") starts.push(request);
+    return Effect.succeed("none");
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const answer = `Answer 0 for ${thread.id}.`;
+  await expect.element(page.getByText(answer)).toBeVisible();
+  act(() => useComposerDraftStore.getState().setPrompt(parentRef, "Unrelated draft"));
+  await userEvent.tripleClick(page.getByText(answer), { position: { x: 5, y: 5 } });
+  await page.getByRole("button", { name: "Deep Dive" }).click();
+  const side = page.getByTestId("side-thread-pane");
+  const editor = side.getByTestId("composer-editor");
+  await editor.click();
+  await insertText("Use an example");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).toHaveTextContent("Use an example");
+  await side.getByRole("button", { name: "GPT-5.4", exact: true }).click();
+  await userEvent.type(page.getByPlaceholder("Search models..."), "Claude Opus 4.6");
+  await page.getByRole("option", { name: "Claude Opus 4.6", exact: false }).click();
+  await userEvent.keyboard("{Escape}");
+  ready.resolve();
+  const context = side.getByRole("textbox", { name: "Discussion context" });
+  await expect.element(context).toHaveValue("Original context");
+  await context.fill("Edited context");
+  expect(starts).toHaveLength(0);
+  await side.getByRole("button", { name: "Submit message" }).click();
+  await expect.element(context).not.toBeInTheDocument();
+  expect(starts).toMatchObject([
+    {
+      parentThreadId: thread.id,
+      modelSelection: { instanceId: "claudeAgent", model: "claude-opus-4-6" },
+      text: expect.stringContaining(answer),
+    },
+  ]);
+  expect(starts[0]).toMatchObject({ text: expect.stringContaining("Edited context") });
+  expect(starts[0]).toMatchObject({ text: expect.stringContaining("Use an example") });
+  expect(readComposerDraftPrompt(parentRef)).toBe("Unrelated draft");
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {

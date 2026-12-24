@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import { CommandId, MessageId, ThreadId } from "./baseSchemas.ts";
 import { AssistantCitation } from "./assistantCitations.ts";
+import { ChatAttachment } from "./chatAttachment.ts";
+import { OrchestrationMessageContext } from "./composerContext.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
 export const DiscussionMode = Schema.Literals(["deep-dive", "alternatives", "second-opinion"]);
@@ -25,9 +27,16 @@ export const INDEPENDENT_ASSESSMENT =
 const assessmentPrefix =
   DISCUSSION_ONLY + "\n\n" + INDEPENDENT_ASSESSMENT + "\n\nDiscussion context:\n";
 
-export function assessmentRepeatsPassage(prompt: string, passage: string) {
-  const body = prompt.startsWith(assessmentPrefix) ? prompt.slice(assessmentPrefix.length) : prompt;
-  return repeatsDiscussionPassage(body, passage);
+export function assessmentRepeatsPassage(
+  prompt: string,
+  passage: string,
+  context?: OrchestrationMessageContext,
+) {
+  if (context?.records.some((record) => record.kind === "thread" || record.kind === "response")) {
+    return true;
+  }
+  // The provider may have inserted a reasoning prefix before the fixed instructions.
+  return repeatsDiscussionPassage(prompt.replace(assessmentPrefix, ""), passage);
 }
 
 // Catch literal repeats even when the summary changes line breaks or Markdown emphasis.
@@ -126,6 +135,8 @@ export const DiscussionRequest = Schema.Union([
     modelSelection: ModelSelection,
     text: Schema.NonEmptyString,
     passage: Schema.optionalKey(Schema.NonEmptyString),
+    attachments: Schema.optionalKey(Schema.Array(ChatAttachment)),
+    context: Schema.optionalKey(OrchestrationMessageContext),
   }),
   Schema.Struct({
     action: Schema.Literals(["status", "cancel", "retry"]),

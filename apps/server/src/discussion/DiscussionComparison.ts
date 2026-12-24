@@ -48,7 +48,10 @@ const make = Effect.gen(function* () {
   const start = Effect.fn("DiscussionComparison.start")(function* (
     input: Extract<DiscussionRequest, { action: "start" }>,
   ) {
-    if (input.passage !== undefined && assessmentRepeatsPassage(input.text, input.passage)) {
+    if (
+      input.passage !== undefined &&
+      assessmentRepeatsPassage(input.text, input.passage, input.context)
+    ) {
       return yield* new DiscussionError({ reason: "disclosure" });
     }
     const { commandId, messageId, modelSelection, threadId, text } = input;
@@ -60,7 +63,8 @@ const make = Effect.gen(function* () {
         modelSelection,
         threadId,
         text,
-        attachments: [],
+        attachments: input.attachments ?? [],
+        ...(input.context ? { context: input.context } : {}),
         createdBy: "user",
         creationSource: "web",
         freshContext: true,

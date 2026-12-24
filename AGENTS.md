@@ -6,6 +6,8 @@ This checkout is the owner's personal fork. Optimize for their desktop workflow.
 
 Keep local extensions in separate modules with a few narrow integration points. This is a general goal of this fork so that future upstream merges cause fewer conflicts.
 
+Before implementing a feature, trace the closest existing T3 workflow from the UI through state management to the server. Reuse its components, commands and lifecycle, and follow the same project rules for permissions, error handling, accessibility and tests. Keep only the behavior specific to the extension in fork modules. For example, an action that opens a side chat should use T3's side chat and composer so model selection, attachments, drafts and keyboard shortcuts keep working. Verify those behaviors against the original workflow. If an existing path cannot support a requirement, explain the constraint and extend the narrowest suitable integration point.
+
 The official T3 Code desktop app runs its bundled server and loads our custom frontend from disk. Keep changes in `apps/web` whenever possible. Preserve the hierarchical project picker, workspace folders, and JSON import and export when updating from upstream. The owner prefers manual import and export. Auto-save is optional and off by default.
 
 ### Personal project list

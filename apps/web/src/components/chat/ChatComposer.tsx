@@ -176,6 +176,8 @@ import {
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
+import { DiscussionReview } from "./discussion/DiscussionReview";
+import { discussionBlockReason } from "./composerSend.logic";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
@@ -1371,8 +1373,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     m,
   );
+  const discussion = composerDraft.discussion;
+  const discussionBlock = discussion
+    ? discussionBlockReason(discussion, runtimeMode, multipleModelSelections !== null, m)
+    : null;
   const sendDisabledReason =
     externalSendDisabledReason ??
+    discussionBlock ??
     (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null) ??
     (activePendingProgress
       ? attachmentBlockReason
@@ -1679,9 +1686,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     hiddenBlockCount: expandedControlsHiddenBlockCount,
     iconOnlyBlockCount: expandedControlsIconOnlyBlockCount,
   } = useRestingComposerControlsLayout(null, true);
-  const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
+  const hasMessageToSend =
+    composerSendState.hasSendableContent || messageHasPreparingImages || discussion !== undefined;
   const showResumeAction =
     canResume &&
+    !discussion &&
     !composerDraftHasUserContent(composerDraft) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
@@ -5101,6 +5110,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          {discussion ? (
+            <DiscussionReview
+              key={composerDraftTargetKey}
+              target={routeThreadRef}
+              draft={discussion}
+              started={!!activeThread?.latestRun}
+              blockReason={discussionBlock}
+              disabled={isSendBusy || composerSendHeld}
+            />
+          ) : null}
           <ReadAloudBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>

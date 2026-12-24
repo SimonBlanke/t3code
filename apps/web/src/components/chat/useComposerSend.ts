@@ -1,6 +1,8 @@
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { discussionMessage } from "@t3tools/client-runtime/discussion";
+import { assessmentRepeatsPassage } from "@t3tools/contracts/discussion";
 
 import {
   isClearComposerCommand,
@@ -119,6 +121,7 @@ import { environmentPresentations } from "../../state/presentation";
 import {
   approvalRedirectNotice,
   composerDraftContentChanged,
+  discussionBlockReason,
   loadBalancingSendWarning,
   multipleModelSendBlock,
   referencedThreadContexts,
@@ -902,8 +905,9 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotationContextReference(directAnnotation.annotation),
         ])
       : promptAtSend;
-    const replyTo =
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
+    const currentDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    const replyTo = currentDraft?.replyTo ?? null;
+    const discussion = currentDraft?.discussion;
     const promptForSend = withReplyReference(draftPrompt, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (queuedRunEdit.isEditing) {
@@ -1033,7 +1037,19 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     // Read once: an arm made while this send is in flight belongs to the next message.
     const freshArm = freshSessionAvailable ? readFreshSessionArm(routeThreadKey) : undefined;
-    if (!hasSendableContent) {
+    if (discussion) {
+      const problem = discussionBlockReason(
+        discussion,
+        runtimeMode,
+        multipleModelSelections !== null,
+        m,
+      );
+      if (problem) {
+        setThreadError(activeThread.id, problem);
+        return;
+      }
+    }
+    if (!hasSendableContent && !discussion) {
       if (expiredTerminalContextCount > 0) {
         const toastCopy = buildExpiredTerminalContextToastCopy(
           expiredTerminalContextCount,
@@ -1143,7 +1159,7 @@ export function useComposerSend(input: ComposerSendInput) {
       keepFullHistory,
       phase,
       dispatchMode,
-      freshContext: freshArm !== undefined,
+      freshContext: discussion !== undefined || freshArm !== undefined,
     });
     if (missingWorktreeBaseBranch) {
       setThreadError(
@@ -1219,20 +1235,54 @@ export function useComposerSend(input: ComposerSendInput) {
     );
     const messageIdForSend = newMessageId();
     const messageCreatedAt = new Date().toISOString();
-    const outgoingMessageText = formatOutgoingPrompt({
-      provider: ctxSelectedProvider,
-      model: ctxSelectedModel,
-      models: ctxSelectedProviderModels,
-      effort: ctxSelectedPromptEffort,
-      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-    });
+    const formatMessage = (text: string) =>
+      formatOutgoingPrompt({
+        provider: ctxSelectedProvider,
+        model: ctxSelectedModel,
+        models: ctxSelectedProviderModels,
+        effort: ctxSelectedPromptEffort,
+        text,
+      });
+    const formattedText = formatMessage(messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
     if (
       isCurrentRouteThread() &&
-      composerRef.current?.validateProviderInput(outgoingMessageText) === false
+      composerRef.current?.validateProviderInput(formattedText) === false
     ) {
       return;
     }
 
+    let outgoingMessageText = formattedText;
+    if (discussion?.context !== undefined) {
+      if (
+        (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) &&
+        !appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment
+          .capabilities.discussionAttachments
+      ) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Update the T3 Code server to send attachments and context in a discussion.")),
+        );
+        return;
+      }
+      outgoingMessageText = formatMessage(
+        discussionMessage(discussion.input, discussion.context, messageTextForSend),
+      );
+      // Check the final text only on submit. A long selection must not be scanned on each keystroke.
+      if (
+        discussion.input.mode === "second-opinion" &&
+        assessmentRepeatsPassage(
+          outgoingMessageText,
+          discussion.input.citation.text,
+          outgoingMessageContext,
+        )
+      ) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Remove the original passage and chat references from the first message.")),
+        );
+        return;
+      }
+    }
     const readLiveAttachmentCapabilities = () =>
       liveAttachmentCapabilities(environmentId, composerFilesSnapshot, m);
 
@@ -1740,6 +1790,16 @@ export function useComposerSend(input: ComposerSendInput) {
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: turnDispatchMode,
           ...(freshArm === undefined ? {} : { freshContext: true }),
+          ...(discussion
+            ? {
+                discussion: {
+                  parentThreadId: discussion.input.citation.threadId,
+                  ...(discussion.input.mode === "second-opinion"
+                    ? { passage: discussion.input.citation.text }
+                    : {}),
+                },
+              }
+            : {}),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,
           waitForSession: true,
@@ -1775,6 +1835,12 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        if (discussion) {
+          const drafts = useComposerDraftStore.getState();
+          if (drafts.getComposerDraft(composerDraftTarget)?.discussion === discussion) {
+            drafts.setDiscussion(composerDraftTarget, undefined);
+          }
+        }
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

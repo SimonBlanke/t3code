@@ -63,6 +63,7 @@ import {
   setThreadAutoSettle,
   settleThread,
   snoozeThread,
+  type StartThreadTurnInput,
   startThreadTurn,
   stopThreadSession,
   unarchiveThread,
@@ -130,18 +131,23 @@ export function createThreadEnvironmentAtoms<R, E>(
     | ThreadCommandQueue.ThreadCommandQueue
     | SecureRandom.SecureRandom
     | R;
+  type ThreadCommandExecutor<Input, A, CE> = (
+    input: Input,
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<A, CE, CommandServices>;
   function threadCommand<Input extends { readonly threadId: ThreadId }, A, CE>(
     name: string,
-    execute: (input: Input) => Effect.Effect<A, CE, CommandServices>,
+    execute: ThreadCommandExecutor<Input, A, CE>,
   ): AtomCommand<Target<Input>, A, CE | E | EnvironmentNotRegisteredError>;
   function threadCommand<Input, A, CE>(
     name: string,
-    execute: (input: Input) => Effect.Effect<A, CE, CommandServices>,
+    execute: ThreadCommandExecutor<Input, A, CE>,
     threadOf: (input: Input) => ThreadId,
   ): AtomCommand<Target<Input>, A, CE | E | EnvironmentNotRegisteredError>;
   function threadCommand<Input, A, CE>(
     name: string,
-    execute: (input: Input) => Effect.Effect<A, CE, CommandServices>,
+    execute: ThreadCommandExecutor<Input, A, CE>,
     threadOf: (input: Input) => ThreadId = (input) => (input as { threadId: ThreadId }).threadId,
   ) {
     return inThreadOrder(
@@ -262,6 +268,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     input: { readonly threadId: ThreadId; readonly server: string; readonly noticeAt: number },
   ) =>
     mcpNoticeSignedInFamily(JSON.stringify([mcpSignInKey(environmentId, input), input.noticeAt]));
+  const discussion = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:commands:thread:discussion",
+    tag: WS_METHODS.serverDiscussion,
+  });
   const sent = {
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
 
@@ -297,7 +307,11 @@ export function createThreadEnvironmentAtoms<R, E>(
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
     confirmSideChatTurn: threadCommand("confirm-side-chat-turn", confirmSideChatTurn),
-    startTurn: threadCommand("start-turn", startThreadTurn),
+    startTurn: threadCommand("start-turn", (input: StartThreadTurnInput, registry, environmentId) =>
+      startThreadTurn(input, (request) =>
+        discussion.run(registry, { environmentId, input: request }),
+      ),
+    ),
     interruptTurn: threadCommand("interrupt-turn", interruptTurn),
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
     respondToUserInput: threadCommand("respond-to-user-input", respondToThreadUserInput),
@@ -305,10 +319,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     revertCheckpoint: threadCommand("revert-checkpoint", revertThreadCheckpoint),
     stopSession: threadCommand("stop-session", stopThreadSession),
     forkFromRun: threadCommand("fork-from-run", forkThreadFromRun, (input) => input.sourceThreadId),
-    discussion: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:commands:thread:discussion",
-      tag: WS_METHODS.serverDiscussion,
-    }),
+    discussion,
     prepareDiscussion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:prepare-discussion",
       tag: WS_METHODS.serverPrepareDiscussion,

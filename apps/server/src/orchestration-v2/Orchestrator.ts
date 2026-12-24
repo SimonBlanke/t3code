@@ -8747,7 +8747,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly askingProviderThreadId?: ProviderThreadId | undefined;
     },
   ) {
-    yield* ensureWithinTurnInputLimit(command, command.text);
+    // Only the discussion service can mark a prepared first message or comparison.
+    // The full selection is additional to the editable composer text.
+    if (!(yield* discussionRunFields(command.commandId)).discussionPhase) {
+      yield* ensureWithinTurnInputLimit(command, command.text);
+    }
     const keepRunIds = [
       command.manualContinuationOfRunId,
       command.restartContinuationOfRunId,

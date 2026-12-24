@@ -1,9 +1,26 @@
+import type { DiscussionDraft } from "@t3tools/client-runtime/discussion";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
+
+export function discussionBlockReason(
+  draft: DiscussionDraft,
+  runtimeMode: RuntimeMode,
+  multipleModels: boolean,
+  resolve: MessageResolver,
+) {
+  if (draft.context === undefined)
+    return resolve(msg("Wait for the discussion context before sending."));
+  if (!draft.context.trim()) return resolve(msg("Enter a discussion context before sending."));
+  if (runtimeMode !== "approval-required")
+    return resolve(msg("Choose Supervised to start this discussion."));
+  if (multipleModels) return resolve(msg("Choose one model for this discussion."));
+  return null;
+}
 
 /** Compare user content, including edited image bytes, without treating upload metadata as an edit. */
 export function composerDraftContentChanged(
@@ -24,6 +41,7 @@ export function composerDraftContentChanged(
     before.reviewComments !== after.reviewComments ||
     before.threadContexts !== after.threadContexts ||
     before.environmentContexts !== after.environmentContexts ||
+    before.discussion !== after.discussion ||
     before.replyTo !== after.replyTo
   );
 }

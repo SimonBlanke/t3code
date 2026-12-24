@@ -16,6 +16,11 @@ import {
   type GuestMessageId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  DiscussionError,
+  type DiscussionRequest,
+  type DiscussionStatus,
+} from "@t3tools/contracts/discussion";
 import type { ThreadEnvMode } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -216,6 +221,8 @@ interface StartThreadBootstrap {
 }
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
+  /** An independent comparison keeps its passage outside the provider's first message. */
+  readonly discussion?: { readonly parentThreadId: ThreadId; readonly passage?: string };
   readonly manualContinuationOfRunId?: RunId;
   readonly message: {
     readonly messageId: MessageId;
@@ -427,12 +434,12 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
 });
 export { resendAfterSocketLoss };
 
-const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
-  command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+const sendMessage = Effect.fn("EnvironmentCommands.sendMessage")(function* <A, E, R>(
+  send: Effect.Effect<A, E, R>,
   resend: boolean,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  const attempt = dispatch(command).pipe(
+  const attempt = send.pipe(
     Effect.timeoutOrElse({
       duration: MESSAGE_DISPATCH_TIMEOUT,
       orElse: () =>
@@ -449,6 +456,11 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
   );
   return yield* resend ? resendAfterSocketLoss(attempt) : attempt;
 });
+
+const dispatchMessage = (
+  command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+  resend: boolean,
+) => sendMessage(dispatch(command), resend);
 
 const getProjection = (
   threadId: ThreadId,
@@ -888,8 +900,13 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
 // it when manualContinuationOfRunId is set.
 const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";
 
-export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
+export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* <
+  E = never,
+>(
   input: StartThreadTurnInput,
+  sendDiscussion?: (
+    draft: Extract<DiscussionRequest, { action: "start" }>,
+  ) => Effect.Effect<DiscussionStatus, E>,
 ) {
   if (input.waitForSession) yield* awaitSession();
   const commandId = yield* allocateCommandId(input);
@@ -905,6 +922,31 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   );
   const resend = input.resendAfterSocketLoss ?? true;
   input.onSent?.();
+  if (input.discussion) {
+    if (
+      !sendDiscussion ||
+      !input.modelSelection ||
+      input.bootstrap ||
+      input.runtimeMode !== "approval-required" ||
+      input.interactionMode !== "default"
+    ) {
+      return yield* new DiscussionError({ reason: "source" });
+    }
+    // The discussion RPC acknowledges the commit with a status and has no event
+    // sequence to wait for. Keep normal uploads, attachment IDs and socket recovery.
+    const start = sendDiscussion({
+      action: "start",
+      threadId: input.threadId,
+      commandId,
+      messageId: input.message.messageId,
+      modelSelection: input.modelSelection,
+      text: input.message.text,
+      ...input.discussion,
+      ...(attachments.length ? { attachments } : {}),
+      ...(context ? { context } : {}),
+    });
+    return yield* sendMessage(start, resend).pipe(Effect.as({ sequence: 0 }));
+  }
   const bootstrap = input.bootstrap?.createThread;
   const existingThread = input.bootstrap?.existingThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;

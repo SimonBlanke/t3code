@@ -2,8 +2,18 @@ import {
   DISCUSSION_ONLY,
   INDEPENDENT_ASSESSMENT,
   type DiscussionMode,
-  type PrepareDiscussionInput,
+  PrepareDiscussionInput,
+  DISCUSSION_CONTEXT_LIMIT,
 } from "@t3tools/contracts/discussion";
+
+import * as Schema from "effect/Schema";
+
+export const DiscussionDraft = Schema.Struct({
+  input: PrepareDiscussionInput,
+  context: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(DISCUSSION_CONTEXT_LIMIT))),
+  partialHistory: Schema.optionalKey(Schema.Boolean),
+});
+export type DiscussionDraft = typeof DiscussionDraft.Type;
 
 export const discussionTitles = {
   "deep-dive": "Deep Dive",
