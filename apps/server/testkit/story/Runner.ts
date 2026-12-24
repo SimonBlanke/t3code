@@ -46,6 +46,7 @@ const QUIET_TURNS = 16;
 
 export interface StoryOptions extends Pick<
   ProviderReplayHarness.ProviderReplayLayerOptions,
+  | "scratchWorkspace"
   | "threadGroupsEnabled"
   | "continueThreadsAfterServerUpdate"
   | "responseStreamingMode"

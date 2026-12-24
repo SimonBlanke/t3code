@@ -41,6 +41,7 @@ import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventS
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
+import * as Comparisons from "../discussion/comparisonStore.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
@@ -335,6 +336,7 @@ const layerBase: Layer.Layer<
   EventSinkV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    yield* Comparisons.initialize(sql).pipe(Effect.orDie);
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -631,6 +633,7 @@ const layerBase: Layer.Layer<
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
         yield* projectionStore.applyStoredEvents(storedEvents);
+        yield* Comparisons.observe(sql, storedEvents);
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
         return yield* runOutcomes.prepare(storedEvents);
       });
@@ -1241,6 +1244,13 @@ const layerBase: Layer.Layer<
             }
           }
 
+          const discussion = yield* Comparisons.DiscussionCommit;
+          if (discussion?.commandId === input.commandId) {
+            yield* Comparisons.commit(sql, projectionStore, discussion, input.events);
+          }
+          if (input.commandType === "thread.stop" || input.commandType === "run.interrupt") {
+            yield* Comparisons.withhold(sql, input.threadId);
+          }
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
             runId === undefined

@@ -18,7 +18,6 @@ import {
   SYNTHETIC_CLAUDE_MODEL_CATALOG,
   SYNTHETIC_CLAUDE_STANDARD_MODEL,
 } from "../provider/ClaudeModelCatalog.testFixtures.ts";
-import * as TextGeneration from "./TextGeneration.ts";
 import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGenerationUtils";
 import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "./TranscriptionPostProcessing.ts";
@@ -62,6 +61,7 @@ function withFakeClaudeEnv<A, E, R>(
     argsMustNotContain?: string;
     stdinMustContain?: string;
     stdinMustNotContain?: string;
+    rejectsNoPersistence?: boolean;
     imageRejection?: string;
     imageAttemptLog?: string;
     configDirMustBe?: string;
@@ -69,7 +69,9 @@ function withFakeClaudeEnv<A, E, R>(
     settingsLog?: string;
     claudeConfig?: Partial<ClaudeSettings>;
   },
-  effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
+  effectFn: (
+    textGeneration: Effect.Success<ReturnType<typeof makeClaudeTextGeneration>>,
+  ) => Effect.Effect<A, E, R>,
 ) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -79,6 +81,7 @@ function withFakeClaudeEnv<A, E, R>(
     const hostEnv = yield* HostProcess.Environment;
     const fakeClaudeEnv: Record<string, string | undefined> = {
       T3_FAKE_CLAUDE_OUTPUT: input.output,
+      T3_FAKE_CLAUDE_REJECTS_NO_SESSION_PERSISTENCE: input.rejectsNoPersistence ? "1" : undefined,
       T3_FAKE_CLAUDE_EXIT_CODE: input.exitCode === undefined ? undefined : String(input.exitCode),
       T3_FAKE_CLAUDE_STDERR: input.stderr,
       T3_FAKE_CLAUDE_EXPECTED_TOOLS: input.expectedTools,
@@ -102,11 +105,35 @@ function withFakeClaudeEnv<A, E, R>(
       PATH: `${binDir}${pathDelimiter}${hostEnv.PATH ?? ""}`,
     };
 
-    const config = decodeClaudeSettings(input.claudeConfig ?? {});
+    const config = decodeClaudeSettings({ homePath: tempDir, ...input.claudeConfig });
     const textGeneration = yield* makeClaudeTextGeneration(
       config,
       environment,
-      Effect.succeed(SYNTHETIC_CLAUDE_MODEL_CATALOG),
+      Effect.succeed({
+        models: [
+          ...SYNTHETIC_CLAUDE_MODEL_CATALOG.models,
+          {
+            model: {
+              slug: "claude-synthetic-sonnet",
+              aliases: ["sonnet"],
+              name: "Synthetic Sonnet",
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "effort",
+                    label: "Reasoning",
+                    type: "select" as const,
+                    options: [{ id: "medium", label: "Medium" }],
+                  },
+                ],
+              },
+            },
+            runtime: {},
+            compatibility: {},
+          },
+        ],
+      }),
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
@@ -125,7 +152,75 @@ const reviewGuideInput = {
   ),
 };
 
+const discussionInput = {
+  prompt: "sensitive conversation",
+  modelSelection: createModelSelection(
+    ProviderInstanceId.make("claudeAgent"),
+    "claude-synthetic-sonnet",
+    [{ id: "effort", value: "medium" }],
+  ),
+};
+
 it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
+  it.effect(
+    "runs discussion summaries outside the checkout with no tools or persisted session and medium effort",
+    () =>
+      withFakeClaudeEnv(
+        {
+          output: JSON.stringify({ structured_output: { context: "neutral task" } }),
+          argsMustContain: "--model claude-synthetic-sonnet --effort medium",
+          argsMustNotContain: "sensitive conversation",
+          stdinMustContain: "sensitive conversation",
+          cwdMustNotBe: process.cwd(),
+        },
+        (provider) =>
+          Effect.gen(function* () {
+            const result = yield* provider.generateDiscussionContext(discussionInput);
+            expect(result).toEqual({ context: "neutral task" });
+          }),
+      ),
+  );
+
+  it.effect("checks live user and launch settings before sending a discussion summary", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-discussion-claude-" });
+      const file = path.join(homePath, "settings.json");
+      for (const [settings, launchArgs] of [
+        ['{"maxEffortLevel":"low"}', ""],
+        ['{"modelSettings":{"claude-synthetic-sonnet":{"maxEffortLevel":"low"}}}', ""],
+        ["{}", `--settings '{"maxEffortLevel":"low"}'`],
+        ['{"modelSettings":{"sonnet":{"maxEffortLevel":"low"}}}', ""],
+        ["{invalid", ""],
+      ] as const) {
+        yield* fs.writeFileString(file, settings);
+        const error = yield* withFakeClaudeEnv(
+          {
+            claudeConfig: { homePath, launchArgs },
+            output: JSON.stringify({ structured_output: { context: "unexpected" } }),
+          },
+          (provider) => Effect.flip(provider.generateDiscussionContext(discussionInput)),
+        );
+        expect(error.detail).toContain("medium effort");
+      }
+    }),
+  );
+
+  it.effect("refuses a discussion summary when the CLI cannot disable persistence", () =>
+    withFakeClaudeEnv(
+      {
+        rejectsNoPersistence: true,
+        output: JSON.stringify({ structured_output: { context: "unexpected retry" } }),
+      },
+      (provider) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(provider.generateDiscussionContext(discussionInput));
+          expect(error.detail).toContain("--no-session-persistence");
+        }),
+    ),
+  );
+
   it.effect("gives a review guide the user's settings without their pre-approved tools", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

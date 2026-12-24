@@ -116,6 +116,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverSetTelemetryTier]: "server",
   [WS_METHODS.serverReportClientError]: "server",
   [WS_METHODS.serverListTextGeneratorModels]: "server",
+  [WS_METHODS.serverDiscussion]: "server",
+  [WS_METHODS.serverPrepareDiscussion]: "server",
   [WS_METHODS.serverPrepareTriage]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",
   [WS_METHODS.serverRefreshUsageRates]: "server",

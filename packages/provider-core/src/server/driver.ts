@@ -5,6 +5,8 @@ import type {
   AcpRegistryOperationError,
   AcpRegistrySetProviderInput,
 } from "@t3tools/contracts/acpRegistry";
+import type { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   ProviderDriverKind,
   ResolvedProviderInstanceEnvironment,
@@ -80,7 +82,13 @@ export interface ProviderInstance {
     creditId: string | undefined,
   ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapter["Service"];
-  readonly textGeneration: ProviderTextGeneration;
+  readonly textGeneration: ProviderTextGeneration & {
+    /** Only providers that can isolate a tools-off, non-persistent summarization request. */
+    readonly generateDiscussionContext?: (input: {
+      readonly prompt: string;
+      readonly modelSelection: ModelSelection;
+    }) => Effect.Effect<{ readonly context: string }, TextGenerationError>;
+  };
   /** Its text generation can investigate a checkout read-only, which review guides need. */
   readonly investigatesCheckout?: boolean;
   readonly auth?: ProviderAuthController;

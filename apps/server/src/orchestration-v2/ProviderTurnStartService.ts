@@ -1265,6 +1265,20 @@ export const layer: Layer.Layer<
         },
       );
       if (
+        run.discussionPhase &&
+        (projection.thread.runtimeMode !== "approval-required" ||
+          projection.thread.interactionMode !== "default")
+      ) {
+        yield* settleStartFailure({
+          signal: "discussion-mode-changed",
+          title: "Discussion settings changed",
+          error: new Error(
+            "Discussion turns require approval-required permissions and default interaction mode.",
+          ),
+        });
+        return;
+      }
+      if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
       ) {

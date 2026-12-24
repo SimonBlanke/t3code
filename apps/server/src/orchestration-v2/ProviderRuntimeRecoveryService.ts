@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { isUnstartedComparison } from "../discussion/comparisonStore.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -447,6 +448,12 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
+      const comparison = unstartedRuns.find(
+        (run) =>
+          pendingRequests.length === 0 &&
+          retryableMessageIds.has(run.userMessageId) &&
+          isUnstartedComparison(stored, run),
+      );
       const resendCandidates = continueAfterRestart
         ? unstartedRuns.filter((run) => {
             if (retryableMessageIds.has(run.userMessageId)) {
@@ -470,6 +477,7 @@ export const make = Effect.gen(function* () {
             );
           })
         : [];
+      if (comparison) resendCandidates.push(comparison);
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of resendCandidates) {
@@ -502,6 +510,7 @@ export const make = Effect.gen(function* () {
         // startup is recovering a crash or a stale quit and a user prompt still needs explicit review.
         if (
           trigger === "startup" &&
+          run !== comparison &&
           retryableMessageIds.has(run.userMessageId) &&
           !earlierResends.some(
             (effect) =>

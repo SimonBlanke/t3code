@@ -78,6 +78,44 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
     },
   );
 
+  it.effect(
+    "keeps a fresh discussion free of the native fork and parent digest through the comparison",
+    () => {
+      const parent = Thread.ref("discussion-parent");
+      const side = Thread.ref("independent-assessment");
+      const scratch = Story.make({ name: "discussion", scratchWorkspace: true });
+      return scratch(
+        Story.runningTurn(parent, "original question"),
+        Story.emit(Provider.assistantMessage(parent, "ORIGINAL_RECOMMENDATION")),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "neutral problem", { freshContext: true })),
+        Story.turnStarts(side, "neutral problem"),
+        Story.emit(Provider.assistantMessage(side, "Independent result")),
+        Story.emit(Provider.turnCompleted(side)),
+        Story.projection(side, (p) => {
+          assert.isTrue(p.runs[0]?.freshContext);
+          const answer = p.messages.find((message) => message.role === "assistant");
+          assert.equal(answer?.text, "Independent result");
+          assert.equal(answer?.runId, p.runs[0]?.id);
+          assert.isTrue(
+            p.turnItems.some(
+              (item) => item.type === "assistant_message" && item.messageId === answer?.id,
+            ),
+          );
+          assert.equal(p.contextTransfers[0]?.status, "superseded");
+          assert.isEmpty(p.contextHandoffs);
+          assert.isFalse(p.visibleTurnItems.some((row) => row.sourceThreadId === parent));
+        }),
+        Story.when(Thread.send(side, "compare ORIGINAL_RECOMMENDATION")),
+        Story.turnStarts(side, "compare ORIGINAL_RECOMMENDATION"),
+        Story.emit(Provider.turnCompleted(side)),
+        Story.runs(parent, ["completed"]),
+        Story.runs(side, ["completed", "completed"]),
+      );
+    },
+  );
+
   it.effect("a side chat in a new fork lists every short command that fits its digest", () => {
     const parent = Thread.ref("side-digest-parent");
     const child = Thread.ref("side-digest-child");

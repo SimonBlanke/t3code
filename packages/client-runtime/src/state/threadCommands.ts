@@ -305,6 +305,14 @@ export function createThreadEnvironmentAtoms<R, E>(
     revertCheckpoint: threadCommand("revert-checkpoint", revertThreadCheckpoint),
     stopSession: threadCommand("stop-session", stopThreadSession),
     forkFromRun: threadCommand("fork-from-run", forkThreadFromRun, (input) => input.sourceThreadId),
+    discussion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:discussion",
+      tag: WS_METHODS.serverDiscussion,
+    }),
+    prepareDiscussion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:prepare-discussion",
+      tag: WS_METHODS.serverPrepareDiscussion,
+    }),
     forkSideChat: threadCommand("fork-side-chat", forkSideChat, (input) => input.sourceThreadId),
     mergeBack: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:merge-back",

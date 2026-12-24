@@ -462,7 +462,7 @@ const CLAUDE_CODE_FAMILY_ALIASES: ReadonlySet<string> = new Set([
  * names the most specific model id it contains, so `claude-opus-5-5-20260101` and Bedrock ids match
  * while `claude-opus-5.5` matches nothing.
  */
-function resolveClaudeModelSettingsKey(
+export function resolveClaudeModelSettingsKey(
   catalog: ClaudeModelCatalog,
   key: string,
 ): string | undefined {

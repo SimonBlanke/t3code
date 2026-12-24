@@ -4,6 +4,8 @@
 
 This checkout is the owner's personal fork. Optimize for their desktop workflow. The upstream guidance below still applies where it fits. A personal feature can stay desktop-only. Keep work local and leave Git writes to the owner.
 
+Keep local extensions in separate modules with a few narrow integration points. This is a general goal of this fork so that future upstream merges cause fewer conflicts.
+
 The official T3 Code desktop app runs its bundled server and loads our custom frontend from disk. Keep changes in `apps/web` whenever possible. Preserve the hierarchical project picker, workspace folders, and JSON import and export when updating from upstream. The owner prefers manual import and export. Auto-save is optional and off by default.
 
 ### Personal project list

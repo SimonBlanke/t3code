@@ -937,20 +937,26 @@ const decodeSettingsRecord = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
 
-/** Claude's user settings file as written; undefined when it is missing or not a JSON object. */
-export const readClaudeUserSettings = Effect.fn("readClaudeUserSettings")(function* (
+export const readClaudeUserSettingsChecked = Effect.fn("readClaudeUserSettingsChecked")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
-): Effect.fn.Return<Record<string, unknown> | undefined, never, FileSystem.FileSystem | Path.Path> {
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
   return yield* fileSystem.readFileString(path.join(configDirPath, "settings.json")).pipe(
-    Effect.flatMap(decodeSettingsRecord),
-    Effect.orElseSucceed(() => undefined),
+    Effect.catchIf(
+      (cause) => cause.reason._tag === "NotFound",
+      () => Effect.undefined,
+    ),
+    Effect.flatMap((text) => (text === undefined ? Effect.undefined : decodeSettingsRecord(text))),
   );
 });
+
+/** Claude's user settings file as written; undefined when it is missing or not a JSON object. */
+export const readClaudeUserSettings = (...args: Parameters<typeof readClaudeUserSettingsChecked>) =>
+  readClaudeUserSettingsChecked(...args).pipe(Effect.orElseSucceed(() => undefined));
 
 /** The host of an `ANTHROPIC_BASE_URL` that is not Anthropic's own API. */
 export function customClaudeApiEndpointHost(baseUrl: string | undefined): string | undefined {

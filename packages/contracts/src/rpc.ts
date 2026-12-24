@@ -5,6 +5,14 @@ import {
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
+import {
+  DiscussionError,
+  DiscussionRequest,
+  DiscussionStatus,
+  PrepareDiscussionInput,
+  PrepareDiscussionResult,
+  PrepareDiscussionError,
+} from "./discussion.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
@@ -703,6 +711,8 @@ export const WS_METHODS = {
   serverSetTelemetryTier: "server.setTelemetryTier",
   serverReportClientError: "server.reportClientError",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
+  serverDiscussion: "server.discussion",
+  serverPrepareDiscussion: "server.prepareDiscussion",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
@@ -1354,6 +1364,18 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
   payload: ListTextGeneratorModelsInput,
   success: ListTextGeneratorModelsResult,
   error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
+});
+
+const WsServerDiscussionRpc = Rpc.make(WS_METHODS.serverDiscussion, {
+  payload: DiscussionRequest,
+  success: DiscussionStatus,
+  error: Schema.Union([DiscussionError, EnvironmentAuthorizationError]),
+});
+
+const WsServerPrepareDiscussionRpc = Rpc.make(WS_METHODS.serverPrepareDiscussion, {
+  payload: PrepareDiscussionInput,
+  success: PrepareDiscussionResult,
+  error: Schema.Union([PrepareDiscussionError, EnvironmentAuthorizationError]),
 });
 
 const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
@@ -2883,6 +2905,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerSetTelemetryTierRpc,
   WsServerReportClientErrorRpc,
   WsServerListTextGeneratorModelsRpc,
+  WsServerDiscussionRpc,
+  WsServerPrepareDiscussionRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,

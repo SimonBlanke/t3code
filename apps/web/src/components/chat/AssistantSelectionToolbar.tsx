@@ -34,6 +34,7 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
+import { DiscussionActions, useDiscussionReview } from "./discussion/DiscussionReview";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionToolbar({
@@ -66,6 +67,7 @@ export function AssistantSelectionToolbar({
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
+  const discussion = useDiscussionReview(threadRef);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
@@ -238,6 +240,7 @@ export function AssistantSelectionToolbar({
     };
   }, [hiddenThread, threadRef, view, viewport]);
 
+  if (discussion.sheet) return discussion.sheet;
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const dismiss = () => {
@@ -319,6 +322,17 @@ export function AssistantSelectionToolbar({
           <Volume2Icon aria-hidden="true" />
           {gt`Read from here`}
         </Button>
+      ) : null}
+      {onAskInSideChat && !selection.sourceAnchor.source.closest("[data-sent-message]") ? (
+        <DiscussionActions
+          citation={selection.citation}
+          disabled={tooLong}
+          onSelect={(mode) => {
+            void discussion.open({ mode, citation: selection.citation });
+            view.getSelection()?.removeAllRanges();
+            dismiss();
+          }}
+        />
       ) : null}
     </div>,
     portalContainer ?? document.body,

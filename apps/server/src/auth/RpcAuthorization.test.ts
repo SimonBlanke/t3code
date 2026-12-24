@@ -688,6 +688,81 @@ describe("settings mutation authorization", () => {
   );
 });
 
+it.effect("requires both thread access and permission to run the discussion summarizer", () =>
+  Effect.gen(function* () {
+    const tag = WS_METHODS.serverPrepareDiscussion;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (key): key is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof tag> => key !== tag,
+      ),
+    );
+    const handler = group.toLayerHandler(tag, () =>
+      Effect.succeed({
+        context: "prepared",
+        partialHistory: false,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+      }),
+    );
+    const call = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+        Effect.flatMap((client) =>
+          client[tag]({
+            mode: "deep-dive",
+            citation: {
+              version: 1,
+              environmentId: EnvironmentId.make("local"),
+              threadId: ThreadId.make("scratch"),
+              messageId: MessageId.make("reply"),
+              text: "choice",
+              start: 0,
+              end: 6,
+              prefix: "",
+              suffix: "",
+            },
+          }),
+        ),
+      );
+    expect(yield* Effect.flip(call(AuthOrchestrationReadScope))).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* Effect.flip(call(AuthOrchestrationOperateScope))).toMatchObject({
+      requiredPermission: AuthOrchestrationReadScope,
+    });
+    expect((yield* call(AuthOrchestrationOperateScope, AuthOrchestrationReadScope)).context).toBe(
+      "prepared",
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("protects the saved comparison and its controls with both thread scopes", () =>
+  Effect.gen(function* () {
+    const tag = WS_METHODS.serverDiscussion;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (key): key is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof tag> => key !== tag,
+      ),
+    );
+    const handler = group.toLayerHandler(tag, () => Effect.succeed("cancelled" as const));
+    const call = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+        Effect.flatMap((client) =>
+          client[tag]({ action: "cancel", threadId: ThreadId.make("side") }),
+        ),
+      );
+    expect(yield* Effect.flip(call(AuthOrchestrationReadScope))).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* Effect.flip(call(AuthOrchestrationOperateScope))).toMatchObject({
+      requiredPermission: AuthOrchestrationReadScope,
+    });
+    expect(yield* call(AuthOrchestrationOperateScope, AuthOrchestrationReadScope)).toBe(
+      "cancelled",
+    );
+  }).pipe(Effect.scoped),
+);
+
 it.effect("answering a secret request with a reference needs provider management", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(

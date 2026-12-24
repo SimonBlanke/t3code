@@ -1,0 +1,4 @@
+/* The floating workspace controls otherwise cover the close button in this modal sheet. */
+[data-base-ui-portal]:has(> [data-slot="sheet-viewport"] > [data-discussion-review]) {
+  --z-sheet: 51;
+}

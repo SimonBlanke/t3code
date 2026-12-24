@@ -55,6 +55,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
+import { DiscussionComparison } from "./discussion/DiscussionComparison";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { closeThreadFindIn } from "./threadFindStore";
@@ -457,6 +458,9 @@ export default function SideThreadPane(props: {
           }
         />
       )}
+      {isSideChat && !poppedOut ? (
+        <DiscussionComparison key={scopedThreadKey(threadRef)} target={threadRef} />
+      ) : null}
       {renderState === "missing" ? (
         <p className="p-3 text-xs text-muted-foreground">
           {isSideChat ? (

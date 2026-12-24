@@ -2,6 +2,8 @@ import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DiscussionError } from "@t3tools/contracts/discussion";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -22,6 +24,7 @@ import {
   sideChatTurnKey,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
+import * as Schema from "effect/Schema";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -33,6 +36,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 
+const isDiscussionError = Schema.is(DiscussionError);
 const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
 
 export type SideChatMessage = Pick<
@@ -59,6 +63,11 @@ export function useSideChat(input: {
     readonly modelSelection: ModelSelection | undefined;
   };
   readonly onError: (message: string) => void;
+  readonly discussion?: {
+    readonly title: string;
+    readonly selection: string;
+    readonly compare: boolean;
+  };
 }) {
   const m = useMessages();
   const pendingRef = useRef(false);
@@ -70,6 +79,10 @@ export function useSideChat(input: {
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
     reportFailure: false,
   });
+  const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
+    reportFailure: false,
+  });
+  const startDiscussion = useAtomCommand(threadEnvironment.discussion, { reportFailure: false });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -90,7 +103,17 @@ export function useSideChat(input: {
     const { runtimeMode, modelSelection } = input.readSettings();
     const readShell = (targetThreadId: ThreadId) =>
       readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId));
-    const turnKey = message === undefined ? undefined : sideChatTurnKey(message);
+    // Two independent assessments can start with the same brief but compare different passages.
+    const turnKey =
+      message === undefined
+        ? undefined
+        : input.discussion
+          ? canonicalJsonDigest([
+              sideChatTurnKey(message),
+              input.discussion.selection,
+              modelSelection,
+            ])
+          : sideChatTurnKey(message);
     const reused = reuseUnconfirmed
       ? unconfirmedForks.readReusable(threadRef, readShell, turnKey)
       : null;
@@ -136,7 +159,7 @@ export function useSideChat(input: {
         sourceThreadId: threadRef.threadId,
         targetThreadId,
         // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
-        title: "Side chat",
+        title: input.discussion?.title ?? "Side chat",
       },
     });
     if (fork._tag === "Failure") {
@@ -178,29 +201,65 @@ export function useSideChat(input: {
         return false;
       }
     }
+    if (input.discussion && sideChat.interactionMode !== "default") {
+      const mode = await setThreadInteractionMode({
+        environmentId: threadRef.environmentId,
+        input: { threadId: targetThreadId, interactionMode: "default" },
+      });
+      if (mode._tag === "Failure") {
+        reportFailure(mode, m(msg("Could not start the discussion.")));
+        discard();
+        return false;
+      }
+    }
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
     if (message) {
       const { titleSeed, draftAttachments: _draftAttachments, ...turnMessage } = message;
       const turnId = CommandId.make(randomUUID());
       const messageId = newMessageId();
 
+      if (input.discussion && !modelSelection) {
+        input.onError(m(msg("Could not start the discussion.")));
+        discard();
+        return false;
+      }
       unconfirmedForks.write(threadRef, { targetThreadId, commandId: turnId, messageId }, turnKey);
-      const turn = await startThreadTurn({
-        environmentId: threadRef.environmentId,
-        input: {
-          commandId: turnId,
-          threadId: targetThreadId,
-          message: { messageId, role: "user", ...turnMessage },
-          ...(modelSelection === undefined ? {} : { modelSelection }),
-          titleSeed,
-          runtimeMode,
-          interactionMode: "default",
-          createdAt: new Date().toISOString(),
-          resendAfterSocketLoss: false,
-        },
-      });
+      const turn =
+        input.discussion && modelSelection
+          ? await startDiscussion({
+              environmentId: threadRef.environmentId,
+              input: {
+                action: "start",
+                threadId: targetThreadId,
+                parentThreadId: threadRef.threadId,
+                commandId: turnId,
+                messageId,
+                text: message.text,
+                modelSelection,
+                ...(input.discussion.compare ? { passage: input.discussion.selection } : {}),
+              },
+            })
+          : await startThreadTurn({
+              environmentId: threadRef.environmentId,
+              input: {
+                commandId: turnId,
+                threadId: targetThreadId,
+                message: { messageId, role: "user", ...turnMessage },
+                ...(modelSelection === undefined ? {} : { modelSelection }),
+                titleSeed,
+                runtimeMode,
+                interactionMode: "default",
+                createdAt: new Date().toISOString(),
+                resendAfterSocketLoss: false,
+              },
+            });
       if (turn._tag === "Failure") {
-        if (!isAtomCommandOutcomeUnknown(turn)) {
+        const error = squashAtomCommandFailure(turn);
+        if (
+          !isAtomCommandOutcomeUnknown(turn) &&
+          !(isDiscussionError(error) && error.reason === "unknown") &&
+          !isAtomCommandInterrupted(turn)
+        ) {
           unconfirmedForks.clear(threadRef, turnId, turnKey);
           discard();
         }
