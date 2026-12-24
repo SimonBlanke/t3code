@@ -6,7 +6,10 @@ import {
 import {
   EventId,
   MessageId,
+  NodeId,
   ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -1351,6 +1354,128 @@ it("a confirmed sidebar rename shows the new title while the server is saving it
   expect(document.querySelector(`[data-sidebar-row="${threadKey}"]`)?.textContent).not.toContain(
     thread.title,
   );
+});
+
+it("adds only the requested side chat answer to the current main draft across tab switches", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("conclusion-parent", 1);
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const side = { ...threadWithHistory("conclusion-side", 1), sideChatOf: parent.id };
+  const history = threadWithHistory("other-side", 2);
+  const other = {
+    ...history,
+    sideChatOf: parent.id,
+    runs: [
+      history.runs[0]!,
+      {
+        ...history.runs[1]!,
+        status: "queued" as const,
+        queueHeld: true,
+        startedAt: null,
+        completedAt: null,
+      },
+    ],
+    items: history.items.slice(0, 3),
+  };
+  using _environment = installFakeEnvironment([parent, side, other], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  const editor = page.getByRole("textbox", { name: `Message ${parent.title}`, exact: true });
+  await editor.click();
+  await insertText("My draft");
+  const open = (id: ThreadId) => act(() => useRightPanelStore.getState().openThread(parentRef, id));
+  open(side.id);
+  const pane = page.getByTestId("side-thread-pane");
+  const button = pane.getByRole("button", { name: "Add conclusion to chat" });
+  await expect.element(pane.getByText(`Answer 0 for ${side.id}.`)).toBeVisible();
+  await pane.getByTestId("composer-editor").click();
+  await insertText("Unsent side note");
+  await button.click();
+  await expect.element(button).toHaveAttribute("aria-busy", "true");
+  const sends = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await vi.waitFor(() => expect(sends()).toHaveLength(1));
+  const request = sends()[0]!;
+  expect(request.threadId).toBe(side.id);
+  expect(request.text).toContain("conclusion");
+  expect(request.text).not.toContain("Unsent side note");
+  expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, side.id))).toBe("Unsent side note");
+  const run = {
+    ...side.runs[0]!,
+    id: RunId.make("conclusion-run"),
+    providerThreadId: ProviderThreadId.make("conclusion-thread"),
+    activeAttemptId: RunAttemptId.make("conclusion-attempt"),
+    rootNodeId: NodeId.make("conclusion-node"),
+    ordinal: 2,
+    userMessageId: request.messageId,
+  };
+  const event = { threadId: side.id, occurredAt: run.requestedAt };
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("started"),
+    type: "run.created",
+    payload: { ...run, status: "running", completedAt: null },
+  });
+  const [user, answer] = side.items;
+  if (user?.type !== "user_message" || answer?.type !== "assistant_message")
+    throw new Error("Missing side chat fixtures");
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("conclusion-request"),
+    type: "turn-item.updated",
+    payload: {
+      ...user,
+      runId: run.id,
+      ordinal: 2,
+      id: TurnItemId.make("request"),
+      messageId: request.messageId,
+      text: request.text,
+    },
+  });
+  open(other.id);
+  await expect.element(pane.getByText(`Answer 0 for ${other.id}.`)).toBeVisible();
+  // Sending a prompt in this tab would release its paused queue.
+  await expect.element(button).toHaveAttribute("aria-disabled", "true");
+  await editor.click();
+  await userEvent.keyboard("{End}");
+  await insertText(" while waiting");
+  const providerTurnId = ProviderTurnId.make("conclusion-turn");
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("provider-finished"),
+    type: "provider-turn.updated",
+    payload: {
+      id: providerTurnId,
+      providerThreadId: run.providerThreadId,
+      nodeId: run.rootNodeId,
+      runAttemptId: run.activeAttemptId,
+      nativeTurnRef: null,
+      ordinal: 2,
+      status: "completed",
+      startedAt: run.startedAt,
+      completedAt: run.completedAt,
+    },
+  });
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("answer"),
+    type: "turn-item.updated",
+    payload: {
+      ...answer,
+      runId: run.id,
+      providerThreadId: run.providerThreadId,
+      providerTurnId,
+      ordinal: 3,
+      id: TurnItemId.make("result"),
+      messageId: MessageId.make("result"),
+      text: "Use SQLite.",
+      phase: "final_answer",
+    },
+  });
+  pushThreadEvent({ ...event, id: EventId.make("done"), type: "run.updated", payload: run });
+  await vi.waitFor(() => expect(editor.element().textContent).toContain("Use SQLite."));
+  expect(readComposerDraftPrompt(parentRef)).toBe(
+    `My draft while waiting\n\nConclusion from side chat (${side.title}):\nUse SQLite.`,
+  );
+  expect(sends()).toHaveLength(1);
 });
 
 it("/fork in an embedded side chat forks from its last completed response", async () => {

@@ -56,6 +56,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
 import { DiscussionComparison } from "./discussion/DiscussionComparison";
+import { SideChatConclusionButton } from "./discussion/SideChatConclusionButton";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { closeThreadFindIn } from "./threadFindStore";
@@ -347,10 +348,16 @@ export default function SideThreadPane(props: {
       className="flex h-full min-h-0 flex-col"
     >
       {isSideChat ? (
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+        <div className="@container flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
           <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
             {title}
           </h2>
+          <SideChatConclusionButton
+            target={threadRef}
+            parentRef={parentRef}
+            shell={shell}
+            disabled={!canOperate || deleting || poppedOut}
+          />
           <SharedTooltipTrigger
             render={
               <Button
