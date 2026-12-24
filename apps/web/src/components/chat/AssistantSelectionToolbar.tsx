@@ -283,8 +283,9 @@ export function AssistantSelectionToolbar({
     <div
       ref={toolbarRef}
       role="toolbar"
+      aria-orientation="vertical"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      className="fixed z-50 flex max-h-[calc(100dvh-1rem)] w-max flex-col gap-0.5 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg [&>button]:justify-start [&>button]:text-start"
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -298,7 +299,7 @@ export function AssistantSelectionToolbar({
         <Button
           ref={citeButtonRef}
           type="button"
-          size="sm"
+          size="sm-multiline"
           variant="ghost"
           disabled={tooLong}
           data-assistant-cite-action={hiddenThread ? undefined : tooLong ? "disabled" : "enabled"}
@@ -311,17 +312,26 @@ export function AssistantSelectionToolbar({
             : gt({ context: "verb, button that quotes the selected text" })`Cite`}
         </Button>
       ) : null}
-      {onAskInSideChat ? (
-        <Button type="button" size="sm" variant="ghost" disabled={tooLong} onClick={askInSideChat}>
-          <MessagesSquareIcon aria-hidden="true" />
-          {gt`Ask in side chat`}
-        </Button>
-      ) : null}
       {readable ? (
-        <Button type="button" size="sm" variant="ghost" onClick={read}>
+        <Button type="button" size="sm-multiline" variant="ghost" onClick={read}>
           <Volume2Icon aria-hidden="true" />
           {gt`Read from here`}
         </Button>
+      ) : null}
+      {onAskInSideChat ? (
+        <>
+          {onCite || readable ? <hr className="border-border/60" /> : null}
+          <Button
+            type="button"
+            size="sm-multiline"
+            variant="ghost"
+            disabled={tooLong}
+            onClick={askInSideChat}
+          >
+            <MessagesSquareIcon aria-hidden="true" />
+            {gt`Ask in side chat`}
+          </Button>
+        </>
       ) : null}
       {onAskInSideChat && !selection.sourceAnchor.source.closest("[data-sent-message]") ? (
         <DiscussionActions

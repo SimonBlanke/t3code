@@ -49,23 +49,19 @@ export function DiscussionActions(props: {
     threadEnvironment.prepareDiscussion.permissionAtom(props.citation.environmentId),
   );
   if (!permitted || !capabilities?.discussionContext || !capabilities.freshContext) return null;
-  return (
-    <div className="flex w-full flex-wrap gap-0.5 border-t border-border/60 pt-0.5">
-      {actions.map(([mode, Icon]) => (
-        <Button
-          key={mode}
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={props.disabled}
-          onClick={() => props.onSelect(mode)}
-        >
-          <Icon aria-hidden="true" />
-          {discussionTitles[mode]}
-        </Button>
-      ))}
-    </div>
-  );
+  return actions.map(([mode, Icon]) => (
+    <Button
+      key={mode}
+      type="button"
+      size="sm-multiline"
+      variant="ghost"
+      disabled={props.disabled}
+      onClick={() => props.onSelect(mode)}
+    >
+      <Icon aria-hidden="true" />
+      {discussionTitles[mode]}
+    </Button>
+  ));
 }
 
 type Review = {
