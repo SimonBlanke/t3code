@@ -8,7 +8,9 @@ Keep local extensions in separate modules with a few narrow integration points. 
 
 Before implementing a feature, trace the closest existing T3 workflow from the UI through state management to the server. Reuse its components, commands and lifecycle, and follow the same project rules for permissions, error handling, accessibility and tests. Keep only the behavior specific to the extension in fork modules. For example, an action that opens a side chat should use T3's side chat and composer so model selection, attachments, drafts and keyboard shortcuts keep working. Verify those behaviors against the original workflow. If an existing path cannot support a requirement, explain the constraint and extend the narrowest suitable integration point.
 
-The official T3 Code desktop app runs its bundled server and loads our custom frontend from disk. Keep changes in `apps/web` whenever possible. Preserve the hierarchical project picker, workspace folders, and JSON import and export when updating from upstream. The owner prefers manual import and export. Auto-save is optional and off by default.
+Implement changes directly in this fork. We use the desktop app built from this checkout with its bundled UI and server. Do not build, activate, or recommend a Custom Frontend for this fork. This applies to both local frontend folders and development URLs loaded through the Custom Frontend setting.
+
+Keep UI changes in `apps/web` whenever possible. Preserve the hierarchical project picker, workspace folders, and JSON import and export when updating from upstream. The owner prefers manual import and export. Auto-save is optional and off by default.
 
 ### Personal project list
 
@@ -16,28 +18,15 @@ The owner maintains `../../950-tools/t3-config/workspaces.json` relative to the 
 
 See [workspace configuration](docs/user/workspace-configuration.md) for the file format and storage details. Import merges projects. Removing a path from the JSON leaves the project registered in T3, so a later export can include it again.
 
-### Build and activate the desktop frontend
+### Build and verify the desktop fork
 
-1. Check the installed desktop version and its exact source revision before building. For the verified 0.1.17 build, the desktop revision was `7d83e0cad934`. Its web manifest still reported 0.1.16. The fork's upstream base was 537 commits ahead, so matching version strings alone do not establish compatibility.
+1. Check the running app's version and revision against the current fork. Build from the current checkout, including local changes. Preserve the previous working app for rollback.
 
-2. Use a separate local source directory at the matching desktop revision with the fork's frontend changes applied and dependencies installed. The original picker and configuration changes are in `4cbddbe54b` and `48c00f6991`. Preserve later personal changes too. Run the focused sidebar and workspace tests before building.
+2. Run focused tests for the changed behavior, sidebar and workspace configuration. Run `vp run build:desktop` from the repository root to build the UI, server and Electron app together.
 
-3. From that source directory's root, build into a fresh folder so the previous frontend stays available. This example is for 0.1.17. Update the version and revision together for a new desktop release.
+3. Package the complete desktop app in a fresh output directory. Verify that the package contains the new UI in `apps/server/dist/client` and that the app loads it with a separate test profile. Keep the live profile and running server untouched.
 
-   ```bash
-   (
-     set -eu
-     cd apps/web
-     builds="$HOME/.local/share/t3-workspaces"
-     mkdir -p "$builds"
-     output=$(mktemp -d "$builds/0.1.17-7d83e0cad934-XXXXXXXX")
-     APP_VERSION=0.1.17 ../../node_modules/.bin/vp build --outDir "$output"
-     test -f "$output/index.html"
-     printf '%s\n' "$output"
-   )
-   ```
-
-4. In the desktop app, press **Alt**, choose **Ansicht → Eigenes Frontend verwenden…**, select the printed directory and confirm **Vertrauen und verwenden**. To roll back, select the previous directory the same way. The 0.1.17 build with import and export is in `~/.local/share/t3-workspaces/0.1.17-config`.
+4. Report the executable path and whether the new build is active. If a switch is still needed, give launch instructions for the packaged app.
 
 ## Upstream project
 
