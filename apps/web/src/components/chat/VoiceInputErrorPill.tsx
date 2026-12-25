@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { CircleAlertIcon, XIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
+import { CopyFailedDictation } from "./CopyVoiceReport";
 import { VoiceInputPill } from "./VoiceInputPill";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -86,6 +87,7 @@ export function VoiceInputErrorPill(props: {
         <CircleAlertIcon aria-hidden className="size-3.5 shrink-0" />
         <span className="truncate">{errorLabel ? m(errorLabel) : gt`Voice input failed`}</span>
       </SharedTooltipTrigger>
+      <CopyFailedDictation compact={compact} />
       {props.errorAction ? (
         <Button
           type="button"

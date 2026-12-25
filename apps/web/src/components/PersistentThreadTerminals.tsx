@@ -6,7 +6,8 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
-import { memo, Suspense, useEffect } from "react";
+import { DrawerSizeContext } from "./terminal/TerminalDock";
+import { memo, Suspense, useContext, useEffect } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { lazyPanel } from "../lib/lazyPanel";
@@ -86,6 +87,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
   );
   const visible = active && terminalUiState.terminalOpen;
+  const dockSize = useContext(DrawerSizeContext);
   const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadId);
   const knownTerminalSessions = metadata?.sessions;
   const snapshotId = metadata?.snapshotId;
@@ -208,6 +210,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
         inert={!visible}
         className={cn(
           "grid shrink-0 overflow-clip",
+          visible && dockSize?.height === null && "min-h-0 flex-1",
           active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
           active &&
             "[[data-panel-animations=true]_&]:transition-[grid-template-rows] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
@@ -222,7 +225,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             worktreePath={effectiveWorktreePath}
             runtimeEnv={runtimeEnv}
             visible={visible}
-            height={terminalUiState.terminalHeight}
+            height={dockSize?.height ?? terminalUiState.terminalHeight}
             composerHeight={composerHeight}
             // Known-session order is MRU and changes on focus; persisted store order keeps sidebar labels stable.
             terminalIds={
@@ -243,7 +246,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             keybindings={keybindings}
             onActiveTerminalChange={activateTerminal}
             onCloseTerminal={closeTerminal}
-            onHeightChange={setTerminalHeight}
+            onHeightChange={dockSize?.setHeight ?? setTerminalHeight}
             onAddTerminalContext={handleAddTerminalContext}
             terminalLabelsById={terminalLabelsById}
             terminalLaunchLocationsById={terminalLaunchLocationsById}

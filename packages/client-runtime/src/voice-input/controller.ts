@@ -71,6 +71,8 @@ export type VoiceInputState = {
 
 export type VoiceInputFailure = ReturnType<typeof messageFromError> & {
   readonly code?: VoiceInputErrorCode | undefined;
+  /** What went wrong underneath, for `onFailureCause`; the state carries only the message. */
+  readonly cause?: unknown;
 };
 
 export function resolveVoiceInputState(state: VoiceInputState, m: M): VoiceInputState {
@@ -119,6 +121,8 @@ export type VoiceInputControllerDependencies = {
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
   readonly canStart?: () => boolean;
+  /** Fires just before the error state, when a failure has a cause its message leaves out. */
+  readonly onFailureCause?: (cause: unknown) => void;
   readonly getTranscriber: () => VoiceTranscriber | null;
   readonly requestPermission: () => Promise<{
     readonly granted: boolean;
@@ -489,7 +493,8 @@ export class VoiceInputController {
             transcriber.prepare({ signal: abortController.signal }),
           );
       } catch (error) {
-        if (this.isCurrent(operationToken)) this.setFailure(preparationFailure(error), "retry");
+        if (this.isCurrent(operationToken))
+          this.setFailure({ ...preparationFailure(error), cause: error }, "retry");
         return;
       }
       if (!this.isCurrent(operationToken)) return;
@@ -518,7 +523,7 @@ export class VoiceInputController {
           (text) => ({ text }),
           (error: unknown) => {
             if (this.isCurrent(operationToken) && this.state.phase === "recording") {
-              void this.discardRecording(transcriptionFailure(error));
+              void this.discardRecording({ ...transcriptionFailure(error), cause: error });
             }
             return { error };
           },
@@ -528,6 +533,7 @@ export class VoiceInputController {
       this.setState({ phase: "recording", error: null, errorAction: null });
     } catch (error) {
       if (!this.isCurrent(operationToken)) return;
+      this.dependencies.onFailureCause?.(error);
       if (isMicrophonePermissionError(error))
         this.setError(MICROPHONE_PERMISSION_ERROR, "retry", "microphone-blocked");
       else if (isMicrophoneNotFoundError(error))
@@ -728,7 +734,7 @@ export class VoiceInputController {
               transcription,
             };
           }
-          this.setFailure(transcriptionFailure(error), "retry");
+          this.setFailure({ ...transcriptionFailure(error), cause: error }, "retry");
         }
         return;
       }
@@ -801,9 +807,10 @@ export class VoiceInputController {
     } catch (error) {
       if (this.isCurrent(operationToken)) {
         if (this.recordingHandler && isVoiceTranscriptionError(error)) {
-          this.setFailure(transcriptionFailure(error), "retry");
+          this.setFailure({ ...transcriptionFailure(error), cause: error }, "retry");
           return;
         }
+        this.dependencies.onFailureCause?.(error);
         this.setError(msg("Could not finish voice recording."), "retry", "finish-failed");
       }
     } finally {
@@ -891,6 +898,7 @@ export class VoiceInputController {
   }
 
   private setFailure(failure: VoiceInputFailure, errorAction: VoiceInputState["errorAction"]) {
+    if (failure.cause !== undefined) this.dependencies.onFailureCause?.(failure.cause);
     this.setState({
       phase: "error",
       error: failure.message,

@@ -715,6 +715,18 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("speech voice keyboard hotkey hold toggle auto")],
   },
   {
+    id: "voice-auto-send",
+    title: msg("Send dictation automatically"),
+    to: "/settings/voice",
+    searchTerms: [msg("speech voice submit always never review incomplete")],
+  },
+  {
+    id: "voice-last-dictation",
+    title: msg("Last dictation"),
+    to: "/settings/voice",
+    searchTerms: [msg("speech voice error report failed copy agent diagnostics")],
+  },
+  {
     id: "speech-language",
     title: msg("Transcription language"),
     to: "/settings/voice",

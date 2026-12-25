@@ -22,15 +22,19 @@ import type {
   SpeechStreamText,
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
+import { SttServiceError } from "@t3tools/contracts/sttService";
+import { describeFailureChain } from "@t3tools/shared/failureChain";
 import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
+import type { MessageResolver } from "../i18n/messages";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
   createAppleSpeechVoiceInputPlatform,
   createBrowserVoiceInputPlatform,
+  type TranscriptionAttempt,
 } from "./browserVoiceInput";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
@@ -39,10 +43,12 @@ import {
   readRawAudioChoice,
   useRawAudioChoice,
 } from "./voiceConsent";
+import { copyWindowVoiceReport, saveVoiceReport, type VoiceReport } from "./voiceReport";
 import { getMessages, msg, useMessages } from "gt-react";
 import { translatableError } from "@t3tools/client-runtime/errors";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
+const isSttServiceError = Schema.is(SttServiceError);
 
 export const IDLE_VOICE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
@@ -120,6 +126,43 @@ function cleanupContext({ text, selection }: DraftInput): DraftInput {
   };
 }
 
+const destinationFacts = ({ prepared, cloudProvider, cloudModel }: SessionKey) => ({
+  "Transcribed by": prepared
+    ? `${[cloudProvider, cloudModel].filter(Boolean).join(" ") || "speech model"} on ${prepared.label}`
+    : "this device",
+  ...(prepared
+    ? {
+        "T3 server": `${prepared.httpBaseUrl}, version ${prepared.descriptor?.serverVersion ?? "unknown"}`,
+      }
+    : {}),
+});
+
+function attemptFacts({ audioSeconds, elapsedMs, result, cause }: TranscriptionAttempt) {
+  const failure = cause instanceof Error && isSttServiceError(cause.cause) ? cause.cause : null;
+  return {
+    ...(audioSeconds === null ? {} : { Recording: `${audioSeconds.toFixed(1)} s` }),
+    "Round trip": `${Math.round(elapsedMs)} ms`,
+    ...result?.diagnostics,
+    ...failure?.diagnostics,
+  };
+}
+
+/** A warning that offers the saved report. */
+function showVoiceNotice(
+  text: (m: MessageResolver) => { readonly title: string; readonly description: string },
+): void {
+  void getMessages().then((m) =>
+    toastManager.add({
+      type: "warning",
+      ...text(m),
+      actionProps: {
+        children: m(msg("Copy report")),
+        onClick: () => void copyWindowVoiceReport(),
+      },
+    }),
+  );
+}
+
 /**
  * The browser has one microphone, so every editor shares one dictation per destination. The
  * recording belongs to the target that started it, not to whichever editor is mounted now.
@@ -148,6 +191,11 @@ export class VoiceInputSession {
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
+  private dictation: { startedAt: string; facts: VoiceReport["facts"]; incomplete: boolean } = {
+    startedAt: "",
+    facts: {},
+    incomplete: false,
+  };
 
   constructor(key: SessionKey) {
     this.key = key;
@@ -219,6 +267,10 @@ export class VoiceInputSession {
           onText: (preview) => {
             if (!this.disposed) this.publishActivity({ ...this.activity, preview });
           },
+          onTranscriptionAttempt: (attempt) => {
+            this.note(attemptFacts(attempt));
+            this.dictation.incomplete = attempt.result?.incomplete === true;
+          },
         })
       : createAppleSpeechVoiceInputPlatform(platformInput);
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
@@ -272,7 +324,9 @@ export class VoiceInputSession {
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,
       postProcess,
+      onFailureCause: (cause) => this.note({ Failure: describeFailureChain(cause) }),
       onPostProcessingError: async (error) => {
+        this.note({ "Transcript cleanup": `failed, ${describeFailureChain(error)}` });
         const m = await getMessages();
         const added = m(msg("The original transcript was added."));
         const detail = isEnvironmentInternalError(error) ? error.detail : undefined;
@@ -298,12 +352,32 @@ export class VoiceInputSession {
       commitDraft: (text, selection) => {
         const ownerKey = this.target?.ownerKey ?? null;
         this.target?.commitDraft(text, selection);
+        // Decided here, not when the answer arrived: Send can still be pressed until the text is in.
+        const { incomplete } = this.dictation;
+        const held =
+          incomplete && this.pendingSubmission !== null && this.autoSend === "when-complete";
+        if (held) this.pendingSubmission = null;
         if (ownerKey !== null && this.pendingSubmission?.ownerKey === ownerKey) {
           this.pendingSubmission.text = text;
         }
+        if (incomplete) {
+          this.report("incomplete", "Transcript inserted, but it may be missing words");
+          this.noticeIncomplete(held);
+        } else this.report("transcribed", "Transcript inserted");
       },
       onStateChange: (state) => {
         if (this.disposed) return;
+        if (state.phase === "error") {
+          this.note({
+            "Failed while": this.snapshot.state.phase,
+            ...(state.errorCode ? { "Client error code": state.errorCode } : {}),
+          });
+          this.report("failed", state.error ?? "Voice input failed");
+        } else if (state.phase !== "idle") {
+          this.report("unfinished", `The last thing it did was ${state.phase}`);
+        } else if (this.target?.attachRecording && this.snapshot.state.phase === "transcribing") {
+          this.report("transcribed", "Recording attached without a transcript");
+        }
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
         this.publish({
@@ -372,6 +446,11 @@ export class VoiceInputSession {
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
     this.pendingSubmission = null;
+    this.dictation = {
+      startedAt: new Date().toISOString(),
+      facts: destinationFacts(this.key),
+      incomplete: false,
+    };
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.levelHistory.fill(0);
@@ -398,6 +477,11 @@ export class VoiceInputSession {
     ) {
       return false;
     }
+    // A raw recording has no transcript to look over, so it is sent as before.
+    if (this.autoSend === "never" && !this.target.attachRecording) {
+      if (this.controller.currentState.phase === "recording") void this.controller.stop();
+      return false;
+    }
     this.pendingSubmission = { ownerKey, submit };
     this.publish({ ...this.snapshot, sendPending: true });
     if (this.controller.currentState.phase === "recording") {
@@ -411,8 +495,11 @@ export class VoiceInputSession {
   }
 
   cancel(): void {
+    const { phase } = this.controller.currentState;
     this.pendingSubmission = null;
     this.controller.cancel();
+    if (phase !== "idle" && phase !== "error")
+      this.report("unfinished", `I cancelled it while it was ${phase}`);
   }
 
   skipPostProcessing(): void {
@@ -428,11 +515,49 @@ export class VoiceInputSession {
   }
 
   dispose(): void {
+    // Losing the connection or changing the destination drops the recording without an error state.
+    const { phase } = this.controller.currentState;
+    if (!this.disposed && voiceInputBlocksSubmission(this.controller.currentState)) {
+      this.note({ "Failed while": phase });
+      this.report("failed", "Dictation stopped because its connection or destination changed");
+      showVoiceNotice((m) => ({
+        title: m(msg("Dictation stopped")),
+        description: m(msg("Its connection or destination changed, so the recording was lost.")),
+      }));
+    }
     this.disposed = true;
     this.pendingSubmission = null;
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
+  }
+
+  private get autoSend() {
+    return (
+      this.target?.readContext().clientSettings.voiceAutoSend ??
+      DEFAULT_CLIENT_SETTINGS.voiceAutoSend
+    );
+  }
+
+  private note(facts: VoiceReport["facts"]): void {
+    this.dictation.facts = { ...this.dictation.facts, ...facts };
+  }
+
+  private report(outcome: VoiceReport["outcome"], message: string): void {
+    const { startedAt, facts } = this.dictation;
+    saveVoiceReport({ startedAt, outcome, message, facts });
+  }
+
+  private noticeIncomplete(held: boolean): void {
+    const sending = this.pendingSubmission !== null;
+    showVoiceNotice((m) => ({
+      title: m(msg("Transcript may be missing words")),
+      description: held
+        ? m(msg("It was not sent. Check the text, then send it."))
+        : sending
+          ? m(msg("It was sent anyway, as chosen in Settings → Voice."))
+          : m(msg("Check the text before you send it.")),
+    }));
   }
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {

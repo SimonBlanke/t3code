@@ -23,6 +23,7 @@ import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
 } from "@t3tools/contracts/speech";
+import type { EnvironmentSpeechTranscription } from "@t3tools/contracts/sttService";
 import * as Schema from "effect/Schema";
 
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
@@ -32,6 +33,14 @@ import { msg } from "gt-react";
 import { messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+
+/** What one upload did, for the notice about missing words and the report to an agent. */
+export type TranscriptionAttempt = {
+  readonly audioSeconds: number | null;
+  readonly elapsedMs: number;
+  readonly result: Omit<EnvironmentSpeechTranscription, "text"> | null;
+  readonly cause?: unknown;
+};
 
 export function createBrowserVoiceInputPlatform(input: {
   readonly prepared: PreparedConnection;
@@ -48,6 +57,7 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly onLevel: (level: number) => void;
   readonly onText: (text: SpeechStreamText) => void;
   readonly onError: (failure: VoiceInputFailure) => void;
+  readonly onTranscriptionAttempt?: (attempt: TranscriptionAttempt) => void;
 }) {
   return createBrowserPcmCapture(input, async (options, canStream, recording) => {
     const onStatus = input.getStatusListener?.();
@@ -57,14 +67,23 @@ export function createBrowserVoiceInputPlatform(input: {
       uri: string,
       { signal: transcriptionSignal }: VoiceTranscriptionOptions,
     ) => {
+      const startedAt = performance.now();
+      let audioSeconds: number | null = null;
+      const report = (attempt: Pick<TranscriptionAttempt, "result" | "cause">) =>
+        input.onTranscriptionAttempt?.({
+          audioSeconds,
+          elapsedMs: performance.now() - startedAt,
+          ...attempt,
+        });
       try {
         const response = await fetch(uri, { signal: transcriptionSignal });
         const recording = await response.arrayBuffer();
+        audioSeconds = recording.byteLength / Float32Array.BYTES_PER_ELEMENT / 16_000;
         // PCM16 halves the upload; older environments only take the recorder's Float32.
         const pcm = input.prepared.descriptor?.capabilities.voicePcm16
           ? { s16le: encodeSpeechPcm16(new Float32Array(recording)) }
           : new Uint8Array(recording);
-        const result = await runEnvironmentSpeech(
+        const { text, ...result }: EnvironmentSpeechTranscription = await runEnvironmentSpeech(
           input.cloudProvider
             ? transcribeCloudPcm(
                 input.prepared,
@@ -83,9 +102,11 @@ export function createBrowserVoiceInputPlatform(input: {
           { signal: transcriptionSignal },
         );
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
-        return result.text;
+        report({ result });
+        return text;
       } catch (cause) {
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
+        report({ result: null, cause });
         if (isVoiceTranscriptionError(cause)) throw cause;
         throw new VoiceTranscriptionError({
           code: "transcription-failed",
@@ -159,7 +180,7 @@ export function createBrowserVoiceInputPlatform(input: {
         partialText: input.getPartialText?.() ?? true,
         signal: options.signal,
         onText: input.onText,
-        onError: (error) => input.onError(messageFromError(error)),
+        onError: (error) => input.onError({ ...messageFromError(error), cause: error }),
       }),
     };
   });

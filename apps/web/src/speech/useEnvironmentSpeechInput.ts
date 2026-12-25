@@ -45,6 +45,7 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
+import { copyWindowVoiceReport, saveVoiceProblem } from "./voiceReport";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
@@ -663,10 +664,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       setStatus({ prepared, value: latestStatus });
       if (!latestStatus.supported) {
         destinationSession.cancel();
+        saveVoiceProblem("Voice input is not available", latestStatus.reason);
         toastManager.add({
           type: "error",
           title: m(msg("Voice input is not available")),
           description: latestStatus.reason,
+          actionProps: {
+            children: m(msg("Copy report")),
+            onClick: () => void copyWindowVoiceReport(),
+          },
         });
       } else if (latestStatus.state === "missing-model") {
         destinationSession.cancel();
@@ -681,10 +687,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         stillCurrent() && destinationSession.getSnapshot().target === target;
       const latestStatus = await probeSpeechStatus(prepared, true).catch((error: unknown) => {
         if (probeCurrent()) {
+          saveVoiceProblem("Could not start voice input", error);
           toastManager.add({
             type: "error",
             title: m(msg("Could not start voice input")),
             description: error instanceof Error ? error.message : String(error),
+            actionProps: {
+              children: m(msg("Copy report")),
+              onClick: () => void copyWindowVoiceReport(),
+            },
           });
         }
         return null;

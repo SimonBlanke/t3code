@@ -1,6 +1,5 @@
 import {
   CopyPlusIcon,
-  PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
   Maximize2Icon,
@@ -20,6 +19,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { TerminalPositionIcon, TerminalPositionMenu } from "../terminal/TerminalDock";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
@@ -106,31 +106,33 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     >
       {showThreadPanelControl ? threadPanelControl : null}
       {showTerminalControl ? (
-        <SharedTooltipTrigger
-          render={<span className="flex shrink-0" />}
-          label={
-            terminalAvailable
-              ? terminalShortcutLabel
-                ? gt`Toggle terminal drawer (${{ shortcut: terminalShortcutLabel }})`
-                : gt`Toggle terminal drawer`
-              : gt`Terminal drawer is unavailable`
-          }
-          side="bottom"
-        >
-          <Toggle
-            className="shrink-0 [-webkit-app-region:no-drag]"
-            pressed={terminalOpen}
-            onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
-            onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
-            onPressedChange={onToggleTerminal}
-            aria-label={gt`Toggle terminal drawer`}
-            variant="ghost"
-            size="sm"
-            disabled={!terminalAvailable}
+        <TerminalPositionMenu disabled={!terminalAvailable}>
+          <SharedTooltipTrigger
+            render={<span className="flex shrink-0" />}
+            label={
+              terminalAvailable
+                ? terminalShortcutLabel
+                  ? gt`Toggle terminal drawer (${{ shortcut: terminalShortcutLabel }})`
+                  : gt`Toggle terminal drawer`
+                : gt`Terminal drawer is unavailable`
+            }
+            side="bottom"
           >
-            <PanelBottomIcon className="size-4" />
-          </Toggle>
-        </SharedTooltipTrigger>
+            <Toggle
+              className="shrink-0 [-webkit-app-region:no-drag]"
+              pressed={terminalOpen}
+              onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
+              onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
+              onPressedChange={onToggleTerminal}
+              aria-label={gt`Toggle terminal drawer`}
+              variant="ghost"
+              size="sm"
+              disabled={!terminalAvailable}
+            >
+              <TerminalPositionIcon />
+            </Toggle>
+          </SharedTooltipTrigger>
+        </TerminalPositionMenu>
       ) : null}
       {showRightPanelControl ? (
         <SharedTooltipTrigger

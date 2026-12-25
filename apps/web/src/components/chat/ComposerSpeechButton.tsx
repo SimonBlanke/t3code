@@ -4,6 +4,7 @@ import { mSource, msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
 import { useEffect, useEffectEvent, type PointerEvent } from "react";
 
+import { CopyFailedDictation } from "./CopyVoiceReport";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE, VoiceInputPill } from "./VoiceInputPill";
@@ -315,7 +316,8 @@ export function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void):
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer clears the "no speech" note
   useEffect(() => {
     if (!heardNothing) return;
-    const timer = window.setTimeout(dismiss, 2_500);
+    // Long enough to reach the report when there was speech after all.
+    const timer = window.setTimeout(dismiss, 8_000);
     return () => window.clearTimeout(timer);
   }, [heardNothing]);
   return heardNothing;
@@ -347,6 +349,7 @@ export function ComposerSpeechNotice(props: {
         <span role="status" className="px-3 text-sm text-muted-foreground">
           {gt`No speech heard`}
         </span>
+        <CopyFailedDictation />
       </VoiceInputPill>
     ) : phase === "error" ? (
       <VoiceInputErrorPill

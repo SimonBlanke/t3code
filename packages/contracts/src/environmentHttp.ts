@@ -101,6 +101,7 @@ import {
   EnvironmentSpeechStatus,
   EnvironmentSpeechTranscriptionResult,
 } from "./speech.ts";
+import { EnvironmentSpeechTranscription, SttServiceError } from "./sttService.ts";
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -1101,8 +1102,8 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     HttpApiEndpoint.post("transcribe", "/api/voice/transcribe", {
       headers: OptionalBearerHeaders,
       payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
-      success: EnvironmentSpeechTranscriptionResult,
-      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+      success: EnvironmentSpeechTranscription,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError, SttServiceError],
     })
       .middleware(EnvironmentVoiceBodyLimit)
       .middleware(EnvironmentAuthenticatedAuth),

@@ -250,7 +250,7 @@ export function createBrowserPcmCapture(
                 : translatableMessage(msg("Could not prepare voice transcription."))),
               cause,
             });
-            if (canStream()) input.onError(messageFromError(error));
+            if (canStream()) input.onError({ ...messageFromError(error), cause });
             throw error;
           });
         void pending.catch(() => {});

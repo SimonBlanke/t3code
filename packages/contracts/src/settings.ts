@@ -404,6 +404,13 @@ export type ModelPreferences = {
 export const VoiceShortcutMode = Schema.Literals(["auto", "hold", "toggle"]);
 export type VoiceShortcutMode = typeof VoiceShortcutMode.Type;
 
+/**
+ * Whether Send, pressed while dictating, also sends the transcript. `when-complete` keeps one that
+ * may be missing words in the draft; only the STT service reports that.
+ */
+export const VoiceAutoSend = Schema.Literals(["always", "when-complete", "never"]);
+export type VoiceAutoSend = typeof VoiceAutoSend.Type;
+
 export const VoiceMicrophoneEntry = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("default") }),
   Schema.Struct({ kind: Schema.Literal("device"), deviceId: Schema.String, label: Schema.String }),
@@ -666,6 +673,7 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   voiceShortcutMode: VoiceShortcutMode.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
+  voiceAutoSend: VoiceAutoSend.pipe(Schema.withDecodingDefault(Effect.succeed("when-complete"))),
   readAloud: ReadAloudPreference,
   speechLanguage: SpeechLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
   speechTranslateToEnglish: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),

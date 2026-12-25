@@ -1,6 +1,9 @@
+import { createPortal } from "react-dom";
+import { TerminalDockContext } from "../terminal/TerminalDock";
 import { useGT } from "gt-react";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
+  useContext,
   useLayoutEffect,
   useState,
   type MouseEventHandler,
@@ -68,10 +71,11 @@ export function ThreadDetailsCard({
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
   const detailsArea = workspaceAreaProps("details", 3, gt`Thread details`);
+  const dock = useContext(TerminalDockContext);
   const canvas = useChatCanvas();
   const preferredPlacement = canvas?.preferredDetailsCard ?? null;
   const placement = canvas?.detailsCardPlacement ?? null;
-  const mode = placement ? "inline" : "popover";
+  const mode = dock?.side || placement ? "inline" : "popover";
   const topInset = canvas?.detailsCardTopInset ?? 0;
   const inlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
@@ -87,9 +91,9 @@ export function ThreadDetailsCard({
   const contentHeights =
     measurements.key === measurementKey ? measurements.heights : { full: 0, compact: 0 };
   const height = placement?.height ?? Math.max(0, (canvas?.container.height ?? 0) - 52);
-  const density = resolveThreadDetailsCardDensity(height, contentHeights);
+  const density = dock?.side ? "full" : resolveThreadDetailsCardDensity(height, contentHeights);
   const measureDetailsCard = canvas?.measureDetailsCard;
-  const cardWidth = preferredPlacement?.width;
+  const cardWidth = dock?.side ? undefined : preferredPlacement?.width;
   // The mode derives from canvas measurements, the preview frame and the
   // inline flag, which live in three stores, so no single write site sees the
   // card leave popover mode. A flag left set would reopen the popover unasked
@@ -158,15 +162,31 @@ export function ThreadDetailsCard({
         mode === "popover" &&
           "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
       )}
-      style={placement ? { maxHeight: height } : undefined}
+      style={!dock?.side && placement ? { maxHeight: height } : undefined}
       onContextMenu={onContextMenu}
       data-thread-details-card
     >
       <ScrollArea scrollFade className="min-h-0">
-        <div ref={setContentElement}>{children(density)}</div>
+        <div ref={dock?.side ? undefined : setContentElement}>{children(density)}</div>
       </ScrollArea>
     </div>
   );
+  if (dock?.side) {
+    return dock.target && inlineOpen
+      ? createPortal(
+          <aside
+            {...detailsArea}
+            className="h-full"
+            data-thread-details-panel="inline"
+            data-density={density}
+            data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
+          >
+            {card}
+          </aside>,
+          dock.target,
+        )
+      : null;
+  }
   return (
     <Popover
       handle={handle}

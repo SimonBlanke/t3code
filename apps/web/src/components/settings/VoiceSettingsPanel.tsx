@@ -19,7 +19,8 @@ import {
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { VoiceShortcutMode } from "@t3tools/contracts/settings";
+import type { VoiceAutoSend, VoiceShortcutMode } from "@t3tools/contracts/settings";
+import { STT_SERVICE_MODEL_ID } from "@t3tools/contracts/sttService";
 import {
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
@@ -148,6 +149,7 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { LastDictationRow } from "./LastDictationRow";
 
 const OFF = "off";
 const UNSET = "unset";
@@ -164,6 +166,20 @@ const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: str
   toggle: {
     label: msg({ context: "dictation shortcut mode: tap to start and stop" })`Toggle`,
     hint: msg("Tap to start, tap to stop"),
+  },
+};
+const AUTO_SEND_MODES: Record<VoiceAutoSend, { label: string | Msg; hint: string }> = {
+  always: {
+    label: msg({ context: "send dictation automatically" })`Always`,
+    hint: msg("Send even if the transcript may be missing words"),
+  },
+  "when-complete": {
+    label: msg({ context: "send dictation automatically" })`Automatic`,
+    hint: msg("Keep the text for review if it may be missing words"),
+  },
+  never: {
+    label: msg({ context: "send dictation automatically" })`Never`,
+    hint: msg("Send only ends the recording, and the text waits for review"),
   },
 };
 const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | Msg> = {
@@ -348,7 +364,7 @@ function ModelCard(props: ModelCardProps) {
               <T>Use model</T>
             </Button>
           )}
-          {model.state === "installed" ? (
+          {model.state === "installed" && model.id !== STT_SERVICE_MODEL_ID ? (
             <SharedTooltipTrigger
               render={
                 <Button
@@ -1538,6 +1554,7 @@ export function VoiceSettingsPanel() {
     "voice-microphone",
     "microphone-test",
     "dictation-shortcut-mode",
+    "voice-auto-send",
     "speech-silence-filtering",
     "remove-filler-words",
     "speech-streaming",
@@ -1856,6 +1873,7 @@ export function VoiceSettingsPanel() {
             />
           }
         />
+        <LastDictationRow />
         <AdvancedSettings targetIds={advancedTargetIds} keepsState>
           <AdvancedGroup id="voice-input" title={gt`Microphone`}>
             <SettingsRow
@@ -1919,6 +1937,38 @@ export function VoiceSettingsPanel() {
                           {messages(SHORTCUT_MODES[mode].label)}
                           <span className="text-xs text-muted-foreground">
                             {messages(SHORTCUT_MODES[mode].hint)}
+                          </span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              }
+            />
+            <SettingsRow
+              {...setting("voice-auto-send")}
+              title={gt`Send dictation automatically`}
+              devicePreference
+              description={gt`When you press Send while recording: ${{ behavior: messages(AUTO_SEND_MODES[settings.voiceAutoSend].hint) }}.`}
+              control={
+                <Select
+                  value={settings.voiceAutoSend}
+                  onValueChange={(value) => {
+                    if (value) void updateClientSettings({ voiceAutoSend: value as VoiceAutoSend });
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label={gt`Send dictation automatically`}>
+                    <SelectValue>
+                      {messages(AUTO_SEND_MODES[settings.voiceAutoSend].label)}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {(Object.keys(AUTO_SEND_MODES) as VoiceAutoSend[]).map((mode) => (
+                      <SelectItem key={mode} value={mode}>
+                        <span className="flex flex-col">
+                          {messages(AUTO_SEND_MODES[mode].label)}
+                          <span className="text-xs text-muted-foreground">
+                            {messages(AUTO_SEND_MODES[mode].hint)}
                           </span>
                         </span>
                       </SelectItem>

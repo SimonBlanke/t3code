@@ -26,6 +26,7 @@ import {
   speechPcm16ToFloat32,
   type SpeechUpload,
 } from "@t3tools/shared/speech";
+import { SttServiceError } from "@t3tools/contracts/sttService";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -46,6 +47,7 @@ const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 const isCloudSpeechError = Schema.is(CloudSpeechError);
+const isSttServiceError = Schema.is(SttServiceError);
 const isSpeechSynthesisError = Schema.is(SpeechSynthesisError);
 const isOpenRouterSignInError = Schema.is(OpenRouterSignInError);
 type EnvironmentApiClient<G extends "voice" | "auth"> = Effect.Success<
@@ -349,7 +351,17 @@ export const transcribeEnvironmentPcm = (
         headers,
         payload: encodeSpeechPcmRequest(uploadableAudio(prepared, pcm), options),
       }),
-  });
+  }).pipe(
+    Effect.mapError((error) =>
+      error._tag === "RemoteEnvironmentAuthFetchError" && isSttServiceError(error.cause)
+        ? new VoiceTranscriptionError({
+            code: "transcription-failed",
+            message: error.cause.message,
+            cause: error.cause,
+          })
+        : error,
+    ),
+  );
 
 /** Sends the transcript and draft context to a provider on `prepared`; a separate opt-in. */
 export const postProcessEnvironmentTranscript = (

@@ -13,6 +13,7 @@ import { TextGenerationError } from "@t3tools/contracts/git";
 import { SpeechSynthesisError, type SpeechSynthesisCatalog } from "@t3tools/contracts/readAloud";
 import { requiredScopesForServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { EnvironmentSpeechModels } from "@t3tools/contracts/speech";
+import type { EnvironmentSpeechTranscription } from "@t3tools/contracts/sttService";
 import { hasM4aHeader } from "@t3tools/shared/m4a";
 import { decodeSpeechUpload } from "@t3tools/shared/speech";
 import * as ByteSize from "effect/ByteSize";
@@ -38,6 +39,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
+import * as SttServiceSpeech from "./SttServiceSpeech.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 import { rawAsset } from "../rawAsset.ts";
@@ -514,8 +516,19 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
           const { audio, encoding, options } = decoded.value;
-          const text = yield* speech.transcribe(audio, options, encoding).pipe(mapSpeechError);
-          return { text };
+          let note: Omit<EnvironmentSpeechTranscription, "text"> = {};
+          const text = yield* speech.transcribe(audio, options, encoding).pipe(
+            Effect.provideService(SttServiceSpeech.TranscriptionNote, (value) => {
+              note = value;
+            }),
+            Effect.catch(
+              Effect.fnUntraced(function* (error) {
+                const failure = SttServiceSpeech.serviceFailure(error);
+                return yield* failure ?? mapSpeechError(Effect.fail(error));
+              }),
+            ),
+          );
+          return { ...note, text };
         }),
       )
       .handle(

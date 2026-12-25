@@ -29,6 +29,7 @@ import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   type EnvironmentSpeechModel,
 } from "@t3tools/contracts/speech";
+import { EnvironmentSpeechTranscription, SttServiceError } from "@t3tools/contracts/sttService";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
@@ -49,6 +50,7 @@ import * as ServerConfig from "../config.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
+import * as SttServiceSpeech from "./SttServiceSpeech.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
@@ -67,6 +69,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
 const decodeSessionId = Schema.decodeUnknownSync(AuthSessionId);
 const decodeInternalError = Schema.decodeUnknownEffect(EnvironmentInternalError);
+const decodeTranscription = Schema.decodeUnknownEffect(EnvironmentSpeechTranscription);
 
 const principalWith = (scopes: ReadonlySet<AuthEnvironmentScope>) =>
   Layer.succeed(EnvironmentAuthenticatedAuth, (effect) =>
@@ -741,4 +744,68 @@ effectIt.effect(
         "The environment failed to answer this request (internal_error).",
       );
     }),
+);
+
+effectIt.effect("passes the STT service's facts and its own failure to the client", () =>
+  Effect.gen(function* () {
+    let transcribe: SpeechService.SpeechService["Service"]["transcribe"] = () =>
+      Effect.gen(function* () {
+        (yield* SttServiceSpeech.TranscriptionNote)?.({
+          incomplete: true,
+          diagnostics: { "Request ID": "abc" },
+        });
+        return "Anfang";
+      });
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      makeVoiceRoutes({
+        auth: principal(AuthOrchestrationOperateScope),
+        speech: { transcribe: (...input) => transcribe(...input) },
+      }).pipe(Layer.provide(HttpServer.layerServices), Layer.provide(NodeServices.layer)),
+      { disableLogger: true },
+    );
+    yield* Effect.addFinalizer(() => Effect.promise(dispose));
+    const call = () =>
+      Effect.promise(async () => {
+        const response = await handler(
+          new Request("http://localhost/api/voice/transcribe", {
+            method: "POST",
+            headers: { "content-type": "application/octet-stream" },
+            body: Uint8Array.from(
+              encodeSpeechPcmRequest(
+                { s16le: new Uint8Array(2) },
+                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+              ),
+            ),
+          }),
+        );
+        return { status: response.status, body: await response.json() };
+      });
+    const heard = yield* call();
+    expect(yield* decodeTranscription(heard.body)).toEqual({
+      text: "Anfang",
+      incomplete: true,
+      diagnostics: { "Request ID": "abc" },
+    });
+
+    transcribe = () =>
+      Effect.fail(
+        new SpeechService.SpeechOperationError({
+          operation: "STT service transcription",
+          cause: new SttServiceError({ reason: "busy", diagnostics: { "Request ID": "def" } }),
+        }),
+      );
+    const failed = yield* call();
+    expect(failed.status).toBe(422);
+    expect(failed.body).toMatchObject({
+      _tag: "SttServiceError",
+      reason: "busy",
+      diagnostics: { "Request ID": "def" },
+    });
+
+    transcribe = () =>
+      Effect.fail(
+        new SpeechService.SpeechOperationError({ operation: "inference", cause: new Error("x") }),
+      );
+    expect((yield* call()).body).toMatchObject({ _tag: "EnvironmentInternalError" });
+  }).pipe(Effect.scoped),
 );

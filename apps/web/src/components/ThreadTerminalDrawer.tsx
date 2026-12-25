@@ -117,6 +117,7 @@ import {
   resolveTerminalFontSizePreference,
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "../appearanceFonts";
+import { DrawerSizeContext, TerminalPositionMenu } from "./terminal/TerminalDock";
 import { isPressMove } from "~/lib/pressPointer";
 
 const MIN_DRAWER_HEIGHT = 180;
@@ -1511,7 +1512,15 @@ interface ThreadTerminalDrawerProps {
   terminalLaunchLocationsById?: ReadonlyMap<string, TerminalLaunchLocation>;
 }
 
-function FloatingTerminalToolbar({ children }: { children: ReactNode }) {
+function TerminalToolbar({ children }: { children: ReactNode }) {
+  const dockSize = useContext(DrawerSizeContext);
+  if (dockSize) {
+    return (
+      <div className="flex shrink-0 items-center justify-end gap-1 border-b border-border bg-muted/20 px-2 pt-1.5 pb-1">
+        {children}
+      </div>
+    );
+  }
   return (
     <div className="pointer-events-none absolute right-2 top-2 z-20">
       <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs">
@@ -1791,6 +1800,10 @@ export default function ThreadTerminalDrawer({
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
   const terminalArea = workspaceAreaProps("terminal", 5, gt`Terminal`);
   const isPanel = mode === "panel";
+  const dockSize = useContext(DrawerSizeContext);
+  const fill = isPanel || dockSize?.height === null;
+  // The composer stays in the chat column. Only the details above a docked drawer need space.
+  const reservedHeight = dockSize ? 108 : composerHeight;
   const [advancedTypography] = useLocalStorage(
     TYPOGRAPHY_ADVANCED_STORAGE_KEY,
     false,
@@ -1798,7 +1811,10 @@ export default function ThreadTerminalDrawer({
   );
   const drawerRef = useRef<HTMLElement | null>(null);
   const [drawerLayout, setDrawerLayout] = useState(() => readDrawerLayout(null));
-  const maxDrawerHeight = resolveTerminalDrawerMaxHeight({ ...drawerLayout, composerHeight });
+  const maxDrawerHeight = resolveTerminalDrawerMaxHeight({
+    ...drawerLayout,
+    composerHeight: reservedHeight,
+  });
   const drawerHeight = clampDrawerHeight(height, maxDrawerHeight);
   // A drag only writes the drawer's style; the store hears the height once, at
   // pointerup. The custom property outranks the rendered height while it is set.
@@ -1961,21 +1977,24 @@ export default function ThreadTerminalDrawer({
     ? gt`Close Terminal (${{ shortcut: closeShortcutLabel }})`
     : gt`Close Terminal`;
   const hideTerminalButton = onHideTerminal && (
-    <TerminalActionButton
-      className={
-        hasTerminalSidebar
-          ? "inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 transition-colors hover:bg-accent/70"
-          : "p-1 text-foreground/90 transition-colors hover:bg-accent"
-      }
-      onClick={onHideTerminal}
-      label={
-        toggleShortcutLabel
-          ? gt`Hide Terminal (${{ shortcut: toggleShortcutLabel }})`
-          : gt`Hide Terminal`
-      }
-    >
-      <X className="size-3.25" />
-    </TerminalActionButton>
+    <>
+      {!isPanel && <TerminalPositionMenu />}
+      <TerminalActionButton
+        className={
+          hasTerminalSidebar
+            ? "inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 transition-colors hover:bg-accent/70"
+            : "p-1 text-foreground/90 transition-colors hover:bg-accent"
+        }
+        onClick={onHideTerminal}
+        label={
+          toggleShortcutLabel
+            ? gt`Hide Terminal (${{ shortcut: toggleShortcutLabel }})`
+            : gt`Hide Terminal`
+        }
+      >
+        <X className="size-3.25" />
+      </TerminalActionButton>
+    </>
   );
   const onSplitTerminalAction = () => {
     if (!canOperateTerminal || hasReachedSplitLimit) return;
@@ -2059,7 +2078,7 @@ export default function ThreadTerminalDrawer({
       if (resizeState) {
         const liveHeight = clampDrawerHeight(
           resizeState.height,
-          resolveTerminalDrawerMaxHeight({ ...layout, composerHeight }),
+          resolveTerminalDrawerMaxHeight({ ...layout, composerHeight: reservedHeight }),
         );
         if (liveHeight !== resizeState.height) {
           resizeState.height = liveHeight;
@@ -2092,9 +2111,26 @@ export default function ThreadTerminalDrawer({
     };
   }, [isPanel, visible, view]);
 
-  const resizeHandle = isPanel ? null : (
+  const resizeHandle = fill ? null : (
     <div
-      className="absolute inset-x-0 top-0 z-20 h-1.5 cursor-row-resize touch-none any-pointer-coarse:h-4"
+      role="separator"
+      aria-label={gt`Terminal height`}
+      aria-orientation="horizontal"
+      aria-valuenow={drawerHeight}
+      aria-valuemin={Math.min(MIN_DRAWER_HEIGHT, maxDrawerHeight)}
+      aria-valuemax={maxDrawerHeight}
+      tabIndex={0}
+      className="absolute inset-x-0 top-0 z-20 h-1.5 cursor-row-resize touch-none after:absolute after:top-0 after:left-1/2 after:h-1 after:w-9 after:-translate-x-1/2 after:rounded-full after:bg-foreground/25 hover:after:bg-primary focus-visible:after:bg-primary any-pointer-coarse:h-4"
+      onDoubleClick={() =>
+        dockSize ? dockSize.setHeight(null) : onHeightChange(DEFAULT_THREAD_TERMINAL_HEIGHT)
+      }
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+        event.preventDefault();
+        onHeightChange(
+          clampDrawerHeight(drawerHeight + (event.key === "ArrowUp" ? 16 : -16), maxDrawerHeight),
+        );
+      }}
       onPointerDown={handleResizePointerDown}
       onPointerMove={handleResizePointerMove}
       onPointerUp={handleResizePointerEnd}
@@ -2105,7 +2141,7 @@ export default function ThreadTerminalDrawer({
 
   const drawerClassName = cn(
     "relative flex min-w-0 flex-col overflow-hidden bg-background",
-    isPanel ? "h-full flex-1" : "z-45 shrink-0 border-t border-foreground/17",
+    fill ? "h-full flex-1" : "z-45 shrink-0 border-t border-foreground/17",
   );
 
   if (normalizedTerminalIds.length === 0) {
@@ -2116,12 +2152,10 @@ export default function ThreadTerminalDrawer({
         data-thread-terminal-drawer
         data-terminal-owner={isPanel ? "right-panel" : "drawer"}
         className={drawerClassName}
-        style={isPanel ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
+        style={fill ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
       >
         {resizeHandle}
-        {hideTerminalButton && (
-          <FloatingTerminalToolbar>{hideTerminalButton}</FloatingTerminalToolbar>
-        )}
+        {hideTerminalButton && <TerminalToolbar>{hideTerminalButton}</TerminalToolbar>}
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 py-6 text-center text-sm text-muted-foreground">
           <p>
             <T>No terminal sessions for this thread yet.</T>
@@ -2146,12 +2180,12 @@ export default function ThreadTerminalDrawer({
       data-thread-terminal-drawer
       data-terminal-owner={isPanel ? "right-panel" : "drawer"}
       className={drawerClassName}
-      style={isPanel ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
+      style={fill ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
     >
       {resizeHandle}
 
       {!hasTerminalSidebar && (
-        <FloatingTerminalToolbar>
+        <TerminalToolbar>
           <TerminalActionButton
             disabled={!canOperateTerminal}
             className={`p-1 text-foreground/90 transition-colors ${
@@ -2197,7 +2231,7 @@ export default function ThreadTerminalDrawer({
           </TerminalActionButton>
           {hideTerminalButton && <div className="h-4 w-px bg-border/80" />}
           {hideTerminalButton}
-        </FloatingTerminalToolbar>
+        </TerminalToolbar>
       )}
 
       <div className="min-h-0 w-full flex-1">
