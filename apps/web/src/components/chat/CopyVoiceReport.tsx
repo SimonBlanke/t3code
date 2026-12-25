@@ -34,7 +34,11 @@ export function CopyVoiceReport(props: {
   const [copied, setCopied] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
   const resetTimer = useRef<number | undefined>(undefined);
-  const label = copied ? gt`Report copied` : gt`Copy report for an agent`;
+  const label = copied
+    ? gt`Report copied`
+    : props.compact && props.variant === "button"
+      ? gt`Copy report`
+      : gt`Copy report for an agent`;
   const copy = async () => {
     const text = formatVoiceReport(props.report);
     try {
@@ -67,7 +71,12 @@ export function CopyVoiceReport(props: {
           label={label}
         />
       ) : (
-        <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>
+        <Button
+          type="button"
+          size={props.compact ? "xs" : "sm"}
+          variant="outline"
+          onClick={() => void copy()}
+        >
           {icon}
           {label}
         </Button>

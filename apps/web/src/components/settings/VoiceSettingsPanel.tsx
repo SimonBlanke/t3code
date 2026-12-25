@@ -1,29 +1,31 @@
+import { useVoiceDestinationPicker } from "./VoiceDestinationPicker";
+import {
+  AUTO_SEND_MODES,
+  useVoiceMicrophones,
+  useVoiceModels,
+  useVoiceModelConnection,
+} from "../../speech/useVoiceOptions";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
   installEnvironmentSpeechModel,
-  getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   linkEnvironmentSpeechModels,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
-  speechModelDownloadErrorDetail,
   unloadEnvironmentSpeechModel,
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceAutoSend, VoiceShortcutMode } from "@t3tools/contracts/settings";
 import { STT_SERVICE_MODEL_ID } from "@t3tools/contracts/sttService";
 import {
-  CLOUD_SPEECH_LABELS,
-  CloudSpeechProvider,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   type EnvironmentSpeechModel,
@@ -33,7 +35,6 @@ import {
   type SpeechCustomWords,
   type SpeechModelUnloadTimeout,
 } from "@t3tools/contracts/speech";
-import * as Option from "effect/Option";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import {
@@ -48,10 +49,6 @@ import {
   CheckIcon,
   DownloadIcon,
   LanguagesIcon,
-  KeyRoundIcon,
-  LaptopIcon,
-  MonitorIcon,
-  MicOffIcon,
   MicIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -63,23 +60,12 @@ import {
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 
-import { useStableCallback } from "~/hooks/useStableCallback";
 import { supportsAppleSpeechLocale, useAppleSpeechLocales } from "../../speech/appleSpeech";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import {
-  listAudioInputs,
-  updateMicrophoneOrder,
-  type BrowserMicrophone,
-} from "../../speech/browserMicrophones";
-import {
-  microphoneOrder,
-  preferredMicrophoneId,
-  rememberMicrophones,
-} from "../../speech/microphoneOrder";
+import { microphoneOrder, preferredMicrophoneId } from "../../speech/microphoneOrder";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
 import {
-  chooseAudioDestination,
   chooseTranscriptCleanup,
   useCleanupGrant,
   useRawAudioChoice,
@@ -91,41 +77,28 @@ import {
   resolveAppModelSelectionState,
 } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
-import {
-  useEnvironmentProvidersIgnoringCheckedAt,
-  useEnvironments,
-} from "../../state/environments";
-import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
+import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
+import { useEnvironmentScope } from "../../state/session";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import {
   useEnvironmentSpeechInput,
-  APPLE_SPEECH_LABEL,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
-import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { Input } from "../ui/input";
-import {
-  Select,
-  SelectGroup,
-  SelectGroupLabel,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../ui/select";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
-import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
+import { OpenRouterDictationModel } from "./CloudVoiceConfiguration";
 import {
   ModelBenchmarks,
   orderSpeechLanguages,
@@ -151,9 +124,6 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { LastDictationRow } from "./LastDictationRow";
 
-const OFF = "off";
-const UNSET = "unset";
-const DEVICE = "device";
 const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: string }> = {
   auto: {
     label: msg({ context: "dictation shortcut mode" })`Auto`,
@@ -166,20 +136,6 @@ const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: str
   toggle: {
     label: msg({ context: "dictation shortcut mode: tap to start and stop" })`Toggle`,
     hint: msg("Tap to start, tap to stop"),
-  },
-};
-const AUTO_SEND_MODES: Record<VoiceAutoSend, { label: string | Msg; hint: string }> = {
-  always: {
-    label: msg({ context: "send dictation automatically" })`Always`,
-    hint: msg("Send even if the transcript may be missing words"),
-  },
-  "when-complete": {
-    label: msg({ context: "send dictation automatically" })`Automatic`,
-    hint: msg("Keep the text for review if it may be missing words"),
-  },
-  never: {
-    label: msg({ context: "send dictation automatically" })`Never`,
-    hint: msg("Send only ends the recording, and the text waits for review"),
   },
 };
 const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | Msg> = {
@@ -707,125 +663,6 @@ function CleanupModelRow() {
       }
     />
   );
-}
-
-function useVoiceModels(prepared: PreparedConnection | null) {
-  const m = useMessages();
-  const gt = useGT();
-  const canManage = useEnvironmentScope(prepared?.environmentId ?? null, AuthSettingsWriteScope);
-  const [models, setModels] = useState<readonly EnvironmentSpeechModel[]>([]);
-  const [status, setStatus] = useState<EnvironmentSpeechStatus | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [requestedDownload, setRequestedDownload] = useState<string | null>(null);
-  const [actionConnection, setActionConnection] = useState(prepared);
-  if (actionConnection !== prepared) {
-    setActionConnection(prepared);
-    setBusy(false);
-    setRequestedDownload(null);
-    setModels([]);
-    setStatus(null);
-    setLoadFailed(false);
-  }
-  const epoch = useRef(0);
-  const refreshRevision = useRef(0);
-  const refresh = useStableCallback(
-    async (connection: PreparedConnection, mode: "foreground" | "progress") => {
-      const current = epoch.current;
-      const revision = ++refreshRevision.current;
-      try {
-        const [nextStatus, nextModels] = await Promise.all([
-          runEnvironmentSpeech(getEnvironmentSpeechStatus(connection)),
-          runEnvironmentSpeech(getEnvironmentSpeechModels(connection, mode === "foreground")),
-        ]);
-        if (current !== epoch.current || revision !== refreshRevision.current) return;
-        setStatus(nextStatus);
-        setModels((previous) => {
-          if (mode === "foreground") return nextModels.models;
-          const benchmarks = new Map(previous.map((model) => [model.id, model.benchmark]));
-          return nextModels.models.map((model) => {
-            const benchmark = benchmarks.get(model.id);
-            return benchmark ? { ...model, benchmark } : model;
-          });
-        });
-      } catch (error) {
-        if (mode === "progress") return;
-        if (current !== epoch.current || revision !== refreshRevision.current) return;
-        setLoadFailed(true);
-        toastManager.add({
-          type: "error",
-          title: gt`Could not load transcription models`,
-          description:
-            error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
-              : String(error),
-        });
-      }
-    },
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the environment's model catalog when its connection becomes available
-  useEffect(() => {
-    epoch.current += 1;
-    if (prepared) void refresh(prepared, "foreground");
-    return () => {
-      epoch.current += 1;
-    };
-  }, [prepared, refresh]);
-  const downloading =
-    requestedDownload !== null ||
-    models.some((model) => model.state === "downloading" || model.state === "verifying");
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls progress while a local request or the environment reports an active download
-  useEffect(() => {
-    if (!prepared || !downloading) return;
-    let cancelled = false;
-    let timer: number | undefined;
-    const poll = async () => {
-      await refresh(prepared, "progress");
-      if (!cancelled) timer = window.setTimeout(() => void poll(), 1_000);
-    };
-    void poll();
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [downloading, prepared, refresh]);
-
-  const run = async (label: string, work: () => Promise<unknown>, downloadId?: string) => {
-    if (!prepared || !canManage) return;
-    const current = epoch.current;
-    if (downloadId) setRequestedDownload(downloadId);
-    else setBusy(true);
-    try {
-      await work();
-    } catch (error) {
-      if (current === epoch.current)
-        toastManager.add({
-          type: "error",
-          title: label,
-          description:
-            error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
-              : String(error),
-          ...(speechModelDownloadErrorDetail(error) !== undefined
-            ? { data: { fullDescription: true } }
-            : {}),
-        });
-    }
-    if (current === epoch.current) {
-      if (downloadId) setRequestedDownload(null);
-      else setBusy(false);
-      await refresh(prepared, "foreground");
-    }
-  };
-  return {
-    models,
-    status,
-    loading: prepared !== null && status === null && !loadFailed,
-    run,
-    controlsDisabled: busy || downloading || !canManage,
-    canCancel: canManage && !busy,
-    requestedDownload,
-  };
 }
 
 type VoiceModels = ReturnType<typeof useVoiceModels>;
@@ -1456,48 +1293,11 @@ export function VoiceSettingsPanel() {
     supportsAppleSpeechLocale(appleSpeechLocales, settings.speechLanguage)
       ? [...appleSpeechLocales, settings.speechLanguage]
       : appleSpeechLocales;
-  const appleSpeechAvailable = appleSpeechLocales.length > 0;
-  const appleSpeechLabel = appleSpeechAvailable
-    ? APPLE_SPEECH_LABEL
-    : gt`Apple Speech (unavailable)`;
-  const canManageKey = useEnvironmentScope(destination.environmentId, AuthSettingsWriteScope);
-  const [pendingCloud, setPendingCloud] = useState<{
-    provider: CloudSpeechProvider;
-    environmentId: EnvironmentId;
-  } | null>(null);
-  const { environments } = useEnvironments();
-  const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
-  // Before the first mic press picks it, the same-machine environment is what dictation will use.
-  const localDefaultPrepared = Option.getOrNull(
-    usePreparedConnection(destination.localDefaultEnvironmentId ?? null),
-  );
-  const prepared = destination.cloudProvider
-    ? null
-    : (destination.prepared ?? localDefaultPrepared);
-  const catalog = useVoiceModels(prepared);
+  const prepared = useVoiceModelConnection(destination);
+  const { microphones, refreshMicrophones } = useVoiceMicrophones();
+  const picker = useVoiceDestinationPicker(destination, appleSpeechLocales.length > 0);
+  const catalog = useVoiceModels(prepared, "settings");
 
-  const microphoneRefreshId = useRef(0);
-  const refreshMicrophones = useStableCallback(async () => {
-    if (!navigator.mediaDevices?.enumerateDevices) return;
-    const requestId = ++microphoneRefreshId.current;
-    const devices = await listAudioInputs().catch(() => null);
-    if (requestId !== microphoneRefreshId.current) return;
-    if (devices === null) {
-      setMicrophones([]);
-      return;
-    }
-    setMicrophones(devices);
-    updateMicrophoneOrder((order) => rememberMicrophones(order, devices));
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to microphone device changes while settings are open
-  useEffect(() => {
-    queueMicrotask(() => void refreshMicrophones());
-    const mediaDevices = navigator.mediaDevices;
-    if (!mediaDevices?.addEventListener) return;
-    const onChange = () => void refreshMicrophones();
-    mediaDevices.addEventListener("devicechange", onChange);
-    return () => mediaDevices.removeEventListener("devicechange", onChange);
-  }, [refreshMicrophones]);
   const modelStatus = catalog.status;
   const target = settingsScope?.target;
   const members = settingsScope?.scope.members;
@@ -1508,46 +1308,6 @@ export function VoiceSettingsPanel() {
 
   const order = microphoneOrder(settings);
   const selectedMicrophone = preferredMicrophoneId(order, microphones);
-  const environmentChoices = environments.map((environment) => ({
-    environment,
-    value: JSON.stringify(["environment", environment.environmentId]),
-  }));
-  const cloudGroups = environments
-    .filter(
-      (environment) => environment.serverConfig?.environment.capabilities.cloudVoiceTranscription,
-    )
-    .map((environment) => ({
-      environment,
-      choices: CloudSpeechProvider.literals.map((provider) => ({
-        environment,
-        provider,
-        value: JSON.stringify(["cloud", environment.environmentId, provider]),
-      })),
-    }));
-  const cloudChoices = cloudGroups.flatMap((group) => group.choices);
-  const destinationValue = destination.device
-    ? DEVICE
-    : destination.cloudProvider
-      ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
-      : destination.environmentId
-        ? JSON.stringify(["environment", destination.environmentId])
-        : destination.offerFirstRunSetup
-          ? UNSET
-          : OFF;
-  const cloudEnvironment = environments.find(
-    (env) => env.environmentId === pendingCloud?.environmentId,
-  );
-  const manageLabel = gt`Manage key`;
-  const chosenEnvironment = environments.find(
-    (environment) => environment.environmentId === destination.environmentId,
-  );
-  const chosenUnsupported =
-    !destination.cloudProvider &&
-    chosenEnvironment?.serverConfig != null &&
-    chosenEnvironment.serverConfig.environment.capabilities.voiceTranscription !== true;
-  const localDefaultEnvironment = environments.find(
-    (environment) => environment.environmentId === destination.localDefaultEnvironmentId,
-  );
   const model = prepared && modelStatus?.supported ? modelStatus : null;
   const advancedTargetIds = [
     "voice-input",
@@ -1592,183 +1352,9 @@ export function VoiceSettingsPanel() {
           {...setting("voice-transcription-destination")}
           devicePreference
           title={gt`Transcribe with`}
-          description={
-            destination.environmentId && chosenUnsupported
-              ? gt`${{ label: chosenEnvironment.label }} can’t transcribe audio locally. Choose another destination.`
-              : destinationValue === UNSET && localDefaultEnvironment
-                ? gt`Your first dictation uses ${{ label: localDefaultEnvironment.label }}, so audio stays on this computer.`
-                : gt`Where your speech is turned into text.`
-          }
-          control={
-            <div className="flex w-full min-w-0 items-center gap-1.5 @min-[32rem]/settings-row:w-auto">
-              <Select
-                value={destinationValue}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  const cloud = cloudChoices.find((choice) => choice.value === value);
-                  if (cloud) {
-                    setPendingCloud({
-                      environmentId: cloud.environment.environmentId,
-                      provider: cloud.provider,
-                    });
-                    return;
-                  }
-                  setPendingCloud(null);
-                  const chosen = environmentChoices.find((choice) => choice.value === value);
-                  if (value === OFF) chooseAudioDestination(null);
-                  else if (value === DEVICE) chooseAudioDestination({ kind: "device" });
-                  else if (chosen)
-                    chooseAudioDestination({
-                      kind: "environment",
-                      environmentId: chosen.environment.environmentId,
-                    });
-                }}
-              >
-                <SelectTrigger
-                  size="sm"
-                  aria-label={gt`Transcribe with`}
-                  className="min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72"
-                >
-                  <SelectValue>
-                    <span className="flex min-w-0 items-center gap-2">
-                      {destination.device ? (
-                        <LaptopIcon aria-hidden className="size-4" />
-                      ) : destination.cloudProvider ? (
-                        <CloudSpeechLogo provider={destination.cloudProvider} />
-                      ) : destination.environmentId ||
-                        (destinationValue === UNSET && localDefaultEnvironment) ? (
-                        <MonitorIcon aria-hidden className="size-4" />
-                      ) : (
-                        <MicOffIcon aria-hidden className="size-4" />
-                      )}
-                      <span className="truncate">
-                        {destination.device ? (
-                          appleSpeechLabel
-                        ) : destination.cloudProvider ? (
-                          <T>
-                            <Var>{CLOUD_SPEECH_LABELS[destination.cloudProvider]}</Var>
-                            <span className="text-muted-foreground">
-                              {" "}
-                              via{" "}
-                              <Var>{chosenEnvironment?.label ?? gt`unavailable environment`}</Var>
-                            </span>
-                          </T>
-                        ) : destination.environmentId ? (
-                          (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
-                        ) : destinationValue === UNSET && localDefaultEnvironment ? (
-                          localDefaultEnvironment.label
-                        ) : destination.offerFirstRunSetup ? (
-                          gt`Not set`
-                        ) : (
-                          gt`Off`
-                        )}
-                      </span>
-                    </span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value={OFF}>
-                    <span className="flex items-center gap-2">
-                      <MicOffIcon aria-hidden className="size-4" />
-                      <T>Off</T>
-                    </span>
-                  </SelectItem>
-                  {(appleSpeechAvailable || destination.device) && (
-                    <SelectGroup>
-                      <SelectGroupLabel>
-                        <T>On this Mac</T>
-                      </SelectGroupLabel>
-                      <SelectItem value={DEVICE}>
-                        <span className="flex items-center gap-2">
-                          <LaptopIcon aria-hidden className="size-4" />
-                          {appleSpeechLabel}
-                        </span>
-                      </SelectItem>
-                    </SelectGroup>
-                  )}
-                  {environmentChoices.length > 0 && (
-                    <SelectGroup>
-                      <SelectGroupLabel>
-                        <T>On an environment</T>
-                      </SelectGroupLabel>
-                      {environmentChoices.map(({ environment, value }) => (
-                        <SelectItem key={value} value={value}>
-                          <span className="flex items-center gap-2">
-                            <MonitorIcon aria-hidden className="size-4" />
-                            {environment.label}
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  )}
-                  {cloudGroups.map(({ environment, choices }) => (
-                    <SelectGroup key={environment.environmentId}>
-                      <SelectGroupLabel>
-                        <T>
-                          Cloud via <Var>{environment.label}</Var>
-                        </T>
-                      </SelectGroupLabel>
-                      {choices.map(({ value, provider }) => (
-                        <SelectItem
-                          key={value}
-                          value={value}
-                          aria-label={gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environment.label }}`}
-                        >
-                          <span className="flex items-center gap-2">
-                            <CloudSpeechLogo provider={provider} />
-                            {CLOUD_SPEECH_LABELS[provider]}
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  ))}
-                  {destination.environmentId &&
-                  (!chosenEnvironment ||
-                    (destination.cloudProvider &&
-                      !cloudChoices.some((option) => option.value === destinationValue))) ? (
-                    <SelectItem value={destinationValue}>
-                      <T>Chosen environment (unavailable)</T>
-                    </SelectItem>
-                  ) : null}
-                </SelectPopup>
-              </Select>
-              {destination.cloudProvider && chosenEnvironment && canManageKey && (
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      size="icon-sm"
-                      type="button"
-                      variant="ghost"
-                      aria-label={manageLabel}
-                      onClick={() => {
-                        if (destination.cloudProvider)
-                          setPendingCloud({
-                            provider: destination.cloudProvider,
-                            environmentId: chosenEnvironment.environmentId,
-                          });
-                      }}
-                    >
-                      <KeyRoundIcon aria-hidden className="size-4" />
-                    </Button>
-                  }
-                  label={manageLabel}
-                />
-              )}
-            </div>
-          }
+          description={picker.description}
+          control={picker.control}
         />
-        {pendingCloud && cloudEnvironment && (
-          <CloudVoiceConfiguration
-            key={JSON.stringify(pendingCloud)}
-            provider={pendingCloud.provider}
-            environment={cloudEnvironment}
-            active={
-              destination.environmentId === pendingCloud.environmentId &&
-              destination.cloudProvider === pendingCloud.provider
-            }
-            close={() => setPendingCloud(null)}
-          />
-        )}
         {destination.cloudProvider === "openrouter" && destination.environmentId && (
           <SettingsRow
             title={gt({ context: "speech-to-text model setting" })`Model`}

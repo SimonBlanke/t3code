@@ -498,8 +498,10 @@ export class VoiceInputSession {
     const { phase } = this.controller.currentState;
     this.pendingSubmission = null;
     this.controller.cancel();
-    if (phase !== "idle" && phase !== "error")
+    if (phase !== "idle" && phase !== "error") {
+      this.note({ "Cancelled while": phase });
       this.report("unfinished", `I cancelled it while it was ${phase}`);
+    }
   }
 
   skipPostProcessing(): void {

@@ -2,8 +2,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { saveVoiceReport, useStoredVoiceReport } from "~/speech/voiceReport";
+import { saveVoiceReport } from "~/speech/voiceReport";
 import { CopyFailedDictation, CopyVoiceReport } from "./CopyVoiceReport";
+import { VoiceCard } from "./VoiceCard";
 
 const report = {
   startedAt: "2026-12-25T16:05:04.120Z",
@@ -12,19 +13,18 @@ const report = {
   facts: { "Request ID": "abc123" },
 } as const;
 
-function StoredMessage() {
-  return <p>{useStoredVoiceReport()?.message}</p>;
-}
-
-it("offers this window's failure, whatever another window saves", async () => {
+it("keeps this window's failure separate from the latest dictation in the collapsed voice card", async () => {
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   saveVoiceReport(report);
   await using _screen = await render(
     <>
       <CopyFailedDictation />
-      <StoredMessage />
+      <VoiceCard />
     </>,
   );
+  const card = page.getByRole("region", { name: "Voice input", exact: true });
+  await expect.element(card.getByText(report.message)).toBeVisible();
+  await card.getByRole("button", { name: "Voice input" }).click();
   const key = "t3code:voice-last-report:v1";
   localStorage.setItem(
     key,
@@ -32,14 +32,17 @@ it("offers this window's failure, whatever another window saves", async () => {
       ...report,
       outcome: "transcribed",
       message: "From another window",
-      facts: {},
+      facts: { "Request ID": "other456" },
     }),
   );
   window.dispatchEvent(new StorageEvent("storage", { key }));
-  await expect.element(page.getByText("From another window")).toBeVisible();
-  await page.getByRole("button", { name: "Copy report for an agent" }).click();
+  await expect.element(card.getByText("Transcribed")).toBeVisible();
+  await card.getByRole("button", { name: "Copy report for an agent" }).click();
   await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
-  expect(write.mock.calls[0]?.[0]).toContain("abc123");
+  expect(write.mock.calls[0]?.[0]).toContain("other456");
+  await page.getByRole("button", { name: "Copy report for an agent" }).click();
+  await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+  expect(write.mock.calls[1]?.[0]).toContain("abc123");
   localStorage.removeItem(key);
 });
 

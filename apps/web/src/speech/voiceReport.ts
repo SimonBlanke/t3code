@@ -13,7 +13,7 @@ const STT_SERVICE = "/mnt/local-data/local-workspace/950-tools/stt-service";
 const FORK = "/mnt/local-data/local-workspace/320-forks/t3code";
 const SERVER_LOG = "~/.t3/userdata/logs/server.trace.ndjson";
 /** The one fact that is someone's words, which a report has to mark as such. */
-const DICTATED_TEXT = "Text from the service";
+export const DICTATED_TEXT = "Text from the service";
 
 /** The last dictation, kept on this device so it can be reported when every server is down. */
 export const VoiceReport = Schema.Struct({

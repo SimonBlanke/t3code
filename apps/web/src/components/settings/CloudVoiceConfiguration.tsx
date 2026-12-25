@@ -130,11 +130,13 @@ function ModelPicker({
 
 /** The OpenRouter model dictation uses, chosen once OpenRouter is set up on the environment. */
 export function OpenRouterDictationModel({
+  disabled = false,
   environmentId,
   model,
 }: {
   environmentId: EnvironmentPresentation["environmentId"];
   model: string;
+  disabled?: boolean;
 }) {
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
   const canUse = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -146,7 +148,7 @@ export function OpenRouterDictationModel({
         models={listed}
         value={model}
         current={model}
-        disabled={false}
+        disabled={disabled}
         onChange={(next) => {
           if (next && next !== model)
             chooseAudioDestination({

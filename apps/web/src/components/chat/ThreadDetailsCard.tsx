@@ -57,6 +57,7 @@ export function ThreadDetailsCard({
   anchor,
   handle,
   contentKey,
+  below,
   onContextMenu,
   children,
 }: {
@@ -65,6 +66,7 @@ export function ThreadDetailsCard({
   handle: ReturnType<typeof PopoverCreateHandle>;
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
+  below?: ReactNode;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
@@ -159,6 +161,7 @@ export function ThreadDetailsCard({
     <div
       className={cn(
         "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
+        below && mode === "inline" && "shrink-0",
         mode === "popover" &&
           "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
       )}
@@ -176,12 +179,13 @@ export function ThreadDetailsCard({
       ? createPortal(
           <aside
             {...detailsArea}
-            className="h-full"
+            className="flex h-full flex-col gap-3 overflow-y-auto"
             data-thread-details-panel="inline"
             data-density={density}
             data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
           >
             {card}
+            {below}
           </aside>,
           dock.target,
         )
@@ -222,7 +226,7 @@ export function ThreadDetailsCard({
           data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
           // Skip the return transition to avoid overlapping the rising preview.
           className={cn(
-            "absolute z-20",
+            "absolute z-20 flex flex-col gap-3 overflow-y-auto",
             topInset > 0 && "transition-[top] duration-150 ease-out motion-reduce:transition-none",
           )}
           style={{
@@ -235,6 +239,7 @@ export function ThreadDetailsCard({
           data-thread-details-panel="inline"
         >
           {card}
+          {below}
         </aside>
       ) : null}
       {/* Rendered in both modes: base-ui keeps a popup that unmounts mid-open
