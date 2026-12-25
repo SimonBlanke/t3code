@@ -12,7 +12,7 @@ Keep UI changes in `apps/web` whenever possible. Preserve the hierarchical proje
 
 ### Demo and approval
 
-For every change to the app, first create a standalone demo in a temporary directory outside the checkout. Verify that the owner can open it and provide a way to try the proposed behavior. Wait for the owner's explicit approval before changing the fork or the daily desktop app. Iterate on the demo until approved.
+For every change to the app, first create a standalone demo in a temporary directory outside the checkout. When the demo is ready, open it automatically in a visible window or tab of the owner's default desktop browser. Verify that it loads there and explain how to try the proposed behavior. Wait for the owner's explicit approval before changing the fork or the daily desktop app. Iterate on the demo until approved.
 
 Once approved, implement the change directly in this fork, build and verify the complete desktop app, and update the owner's desktop launcher for daily use. Approval of the demo covers this whole workflow. We use the app's bundled UI and server. Do not build, activate, or recommend a Custom Frontend for this fork, whether from a local folder or a development URL.
 

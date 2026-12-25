@@ -2,12 +2,16 @@ import { useGT } from "gt-react";
 import { ChevronRightIcon, ListTreeIcon, XIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useChatCanvas } from "./ChatCanvasContext";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { contentsFor, type ThreadHeading } from "./timelineHeadings";
 import type { TimelineMinimapItem } from "./timelineMinimapItems";
 
 type Select = (item: TimelineMinimapItem, heading?: ThreadHeading) => void;
+
+const RAIL_WIDTH = 72;
+const TEXT_GAP = 12;
 
 function ContentsGroup({
   item,
@@ -121,6 +125,8 @@ export function TimelineContents({
   const canvas = useChatCanvas();
   const gutter = Math.min(measuredGutter, canvas?.layout.htmlPreview.left ?? measuredGutter);
   const wide = gutter >= 240;
+  const availableWidth = gutter - RAIL_WIDTH - TEXT_GAP;
+  const width = Math.min(260, availableWidth);
   const [override, setOverride] = useState<boolean | null>(null);
   const open = override ?? wide;
   const treeRef = useRef<HTMLElement>(null);
@@ -129,14 +135,20 @@ export function TimelineContents({
   useLayoutEffect(() => {
     const tree = treeRef.current;
     if (!tree || !showTree || !currentId) return;
-    const turn = tree.querySelector<HTMLElement>(`[data-current-turn="${CSS.escape(currentId)}"]`);
-    if (!turn) return;
-    const link = turn.querySelector<HTMLElement>(`[data-heading-index="${ordinal}"]`);
-    const target = turn.offsetHeight > tree.clientHeight && link ? link : turn;
-    const rect = target.getBoundingClientRect();
-    const bounds = tree.getBoundingClientRect();
-    if (rect.top < bounds.top) tree.scrollTop += rect.top - bounds.top;
-    else if (rect.bottom > bounds.bottom) tree.scrollTop += rect.bottom - bounds.bottom;
+    const revealCurrent = () => {
+      const turn = tree.querySelector<HTMLElement>(
+        `[data-current-turn="${CSS.escape(currentId)}"]`,
+      );
+      if (!turn) return;
+      const link = turn.querySelector<HTMLElement>(`[data-heading-index="${ordinal}"]`);
+      const target = turn.offsetHeight > tree.clientHeight && link ? link : turn;
+      const rect = target.getBoundingClientRect();
+      const bounds = tree.getBoundingClientRect();
+      if (rect.top < bounds.top) tree.scrollTop += rect.top - bounds.top;
+      else if (rect.bottom > bounds.bottom) tree.scrollTop += rect.bottom - bounds.bottom;
+    };
+    revealCurrent();
+    return observeResize(tree, revealCurrent);
   }, [showTree, currentId, ordinal]);
 
   const toggle = (
@@ -151,7 +163,7 @@ export function TimelineContents({
       }}
     >
       <ListTreeIcon />
-      {wide && title}
+      {wide && <span className="truncate">{title}</span>}
     </Button>
   );
   return (
@@ -162,14 +174,14 @@ export function TimelineContents({
           data-timeline-contents=""
           className={
             wide
-              ? "pointer-events-none absolute top-2 bottom-3 z-10 flex flex-col items-start gap-2 *:pointer-events-auto"
+              ? "pointer-events-none absolute top-[calc(50%-var(--chat-header-height,0px)/2)] z-10 flex max-h-[calc(100%-var(--chat-header-height,0px)-2rem)] -translate-y-1/2 flex-col items-start gap-2 *:pointer-events-auto *:max-w-full"
               : "order-first flex h-[min(32cqh,13rem)] shrink-0 flex-col overflow-hidden border-b border-border ps-16 pe-3 py-1"
           }
           style={
             wide
               ? {
-                  left: activeItem ? 72 : Math.max(72, gutter - 220),
-                  width: Math.min(208, gutter - 84),
+                  left: RAIL_WIDTH + (activeItem ? 0 : (availableWidth - width) / 2),
+                  width,
                 }
               : undefined
           }
