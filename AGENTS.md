@@ -8,9 +8,13 @@ Keep local extensions in separate modules with a few narrow integration points. 
 
 Before implementing a feature, trace the closest existing T3 workflow from the UI through state management to the server. Reuse its components, commands and lifecycle, and follow the same project rules for permissions, error handling, accessibility and tests. Keep only the behavior specific to the extension in fork modules. For example, an action that opens a side chat should use T3's side chat and composer so model selection, attachments, drafts and keyboard shortcuts keep working. Verify those behaviors against the original workflow. If an existing path cannot support a requirement, explain the constraint and extend the narrowest suitable integration point.
 
-Implement changes directly in this fork. We use the desktop app built from this checkout with its bundled UI and server. Do not build, activate, or recommend a Custom Frontend for this fork. This applies to both local frontend folders and development URLs loaded through the Custom Frontend setting.
-
 Keep UI changes in `apps/web` whenever possible. Preserve the hierarchical project picker, workspace folders, and JSON import and export when updating from upstream. The owner prefers manual import and export. Auto-save is optional and off by default.
+
+### Demo and approval
+
+For every change to the app, first create a standalone demo in a temporary directory outside the checkout. Verify that the owner can open it and provide a way to try the proposed behavior. Wait for the owner's explicit approval before changing the fork or the daily desktop app. Iterate on the demo until approved.
+
+Once approved, implement the change directly in this fork, build and verify the complete desktop app, and update the owner's desktop launcher for daily use. Approval of the demo covers this whole workflow. We use the app's bundled UI and server. Do not build, activate, or recommend a Custom Frontend for this fork, whether from a local folder or a development URL.
 
 ### Personal project list
 
@@ -18,7 +22,7 @@ The owner maintains `../../950-tools/t3-config/workspaces.json` relative to the 
 
 See [workspace configuration](docs/user/workspace-configuration.md) for the file format and storage details. Import merges projects. Removing a path from the JSON leaves the project registered in T3, so a later export can include it again.
 
-### Build and verify the desktop fork
+### Build, verify and switch the desktop fork
 
 1. Check the running app's version and revision against the current fork. Build from the current checkout, including local changes. Preserve the previous working app for rollback.
 
@@ -26,7 +30,9 @@ See [workspace configuration](docs/user/workspace-configuration.md) for the file
 
 3. Package the complete desktop app in a fresh output directory. Verify that the package contains the new UI in `apps/server/dist/client` and that the app loads it with a separate test profile. Keep the live profile and running server untouched.
 
-4. Report the executable path and whether the new build is active. If a switch is still needed, give launch instructions for the packaged app.
+4. After verification passes, back up the existing user launchers in `~/.local/share/applications`. Point the pinned `t3code.desktop` and the `com.t3tools.T3Code.desktop` link handler at the verified executable. Preserve their arguments and other settings. Validate both entries and check that GNOME resolves them to the new build.
+
+5. Report the executable path and distinguish the build selected for the next launch from the app currently running. If the previous version is still open, tell the owner to quit it fully and reopen it from the usual desktop launcher.
 
 ## Upstream project
 
